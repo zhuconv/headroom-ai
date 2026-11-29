@@ -48,7 +48,7 @@ private let creditsBody = Data(#"""
     #expect(resets.available == 1)
     #expect(resets.expiresAt == nil)
     #expect(resets.claimID == "")
-    #expect(resets.clears == ["5 hours", "Week"])
+    #expect(resets.clears == ["5 hours"])
     #expect(resets.usableNow == true)
 }
 
