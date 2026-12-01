@@ -41,11 +41,21 @@ public enum GoogleUsage {
         let bankedResets: [BankedReset]?
     }
 
-    /// A bucket's label for the 60-pt name column. The display name is used
-    /// as-is (the view truncates); the bucket id is the fallback, and an
-    /// unnamed bucket is still worth a row rather than a blank one.
+    /// A bucket's label for the tight 60-pt name column.
+    ///
+    /// Google names the account-level buckets "Weekly Limit Remaining" and
+    /// "Five Hour Limit Remaining". The "Remaining" framing clashes with the
+    /// percent-USED number the row shows (and with how Claude and Codex read),
+    /// and the full phrase overflows the column — so the "… Limit Remaining"
+    /// tail is dropped, leaving "Weekly" / "Five Hour". A per-model name like
+    /// "Gemini 4 Pro" has no such suffix and is left untouched.
     static func label(_ bucket: Response.Bucket) -> String {
-        if let name = bucket.displayName, !name.isEmpty { return name }
+        var name = bucket.displayName ?? bucket.bucketId ?? "Quota"
+        for suffix in [" Limit Remaining", " Remaining", " Limit"] where name.hasSuffix(suffix) {
+            name = String(name.dropLast(suffix.count))
+        }
+        name = name.trimmingCharacters(in: .whitespaces)
+        if !name.isEmpty { return name }
         if let id = bucket.bucketId, !id.isEmpty { return id }
         return "Quota"
     }

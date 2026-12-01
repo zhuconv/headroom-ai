@@ -61,13 +61,20 @@ public enum HeadroomConstants {
     /// Antigravity / Gemini (Google Code Assist). Headroom reads the token that
     /// the `agy` CLI already stored and asks the same internal endpoint `agy`
     /// uses for per-model quota; it neither signs Google in nor refreshes its
-    /// tokens, so no Google client id or secret lives here. The stable host is
-    /// used, not the `daily-` canary `agy` happens to talk to.
-    public static let googleQuotaURL = URL(string: "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary")!
-    /// Resolves a free user's `cloudaicompanionProject` when the stored
+    /// tokens, so no Google client id or secret lives here.
+    ///
+    /// The `daily-` host is the one `agy` itself calls, so the buckets match
+    /// what `agy` shows — including the canary model families the stable
+    /// `cloudcode-pa.googleapis.com` host may lag on. Both expose the same
+    /// service, so this is a one-line switch if the `daily-` host ever stops
+    /// answering.
+    public static let googleQuotaURL = URL(string: "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary")!
+    /// Resolves a consumer login's `cloudaicompanionProject` when the stored
     /// credential did not carry one. Read-only, token-authenticated.
-    public static let googleLoadCodeAssistURL = URL(string: "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist")!
-    public static let googleUserAgent = "antigravity-cli (external, headroom)"
+    public static let googleLoadCodeAssistURL = URL(string: "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist")!
+    /// Mirrors `agy`'s own User-Agent shape. No personal data, and no pinned
+    /// value the endpoint validates strictly — the Bearer token is the auth.
+    public static let googleUserAgent = "antigravity/1.5.21 (darwin/arm64)"
 
     /// Where the app looks for a newer release. Unauthenticated, so GitHub
     /// allows sixty of these an hour per address, which is far more than a

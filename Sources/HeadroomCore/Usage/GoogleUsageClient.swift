@@ -46,9 +46,11 @@ public struct GoogleUsageClient: UsageProvider {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(HeadroomConstants.googleUserAgent, forHTTPHeaderField: "User-Agent")
-        if let project, !project.isEmpty {
-            request.setValue(project, forHTTPHeaderField: "X-Goog-User-Project")
-        }
+        // The project goes in the BODY only. It must NOT be sent as
+        // `X-Goog-User-Project`: a consumer's `cloudaicompanionProject` is a
+        // Google-managed tenant project, and putting it in that header makes the
+        // API gateway answer 403 USER_PROJECT_DENIED. That header is for a
+        // user-owned GCP billing project, which a consumer login does not have.
         request.httpBody = try JSONSerialization.data(withJSONObject: project.map { ["project": $0] } ?? [:])
         let (data, response) = try await session.data(for: request)
         try checkStatus(response, body: data)
@@ -67,7 +69,7 @@ public struct GoogleUsageClient: UsageProvider {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(HeadroomConstants.googleUserAgent, forHTTPHeaderField: "User-Agent")
         request.httpBody = try JSONSerialization.data(withJSONObject: [
-            "metadata": ["ideType": "IDE_UNSPECIFIED", "platform": "DARWIN_ARM64", "pluginType": "GEMINI"],
+            "metadata": ["ideType": "ANTIGRAVITY", "platform": "DARWIN_ARM64", "pluginType": "GEMINI"],
         ])
         guard let (data, response) = try? await session.data(for: request),
               (try? checkStatus(response, body: data)) != nil,
