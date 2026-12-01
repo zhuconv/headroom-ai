@@ -1,23 +1,39 @@
 import Foundation
 
-/// Fetches Antigravity / Gemini quota for one account, using the token `agy`
-/// currently holds.
+/// Fetches Antigravity / Gemini quota for one account.
 ///
-/// Headroom does not refresh Google tokens (that would need Google's client
-/// secret): it reads the keychain fresh each time and uses whatever `agy` last
-/// stored. An expired token with `agy` not running to renew it surfaces as
-/// `unauthorized`, which the row turns into "open Antigravity to refresh" —
-/// never a dead bar pretending to be live.
+/// Two sources, in order. When `agyswap` (the multi-account switcher) is
+/// installed, `AgyswapReader` has every account's usage already refreshed and
+/// Headroom holds no Google token at all. Otherwise Headroom reads the single
+/// login `agy` holds in the keychain and calls the quota endpoint itself — it
+/// does NOT refresh that token (which would need Google's client secret), so an
+/// expired token with `agy` not running to renew it surfaces as `unauthorized`,
+/// which the row turns into "open Antigravity to refresh" rather than a dead bar
+/// pretending to be live.
 public struct GoogleUsageClient: UsageProvider {
     private let session: URLSession
     private let store: GoogleCredentialStore
+    private let agyswap: AgyswapReader?
 
-    public init(session: URLSession = .shared, store: GoogleCredentialStore = .keychain()) {
+    public init(
+        session: URLSession = .shared,
+        store: GoogleCredentialStore = .keychain(),
+        agyswap: AgyswapReader? = .shared
+    ) {
         self.session = session
         self.store = store
+        self.agyswap = agyswap
     }
 
     public func fetch(account: Account) async throws -> AccountUsage {
+        // When `agyswap` is installed it has already refreshed every account and
+        // reported this one's Gemini usage — no token handled here. Only when it
+        // has nothing for this address does Headroom read the single live `agy`
+        // login from the keychain itself.
+        if let agyswap, let entry = await agyswap.entry(email: account.email) {
+            return entry.usage
+        }
+
         // Freshest token wins: re-read what `agy` holds right now, falling back
         // to the copy the account was imported with.
         let credential = (try? store.credentials())?.first { matches($0, account) }

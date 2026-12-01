@@ -1,0 +1,11 @@
+{
+  "a@gmail.com": {
+    "fetched_at": "2026-12-01T21:40:00+00:00",
+    "pools": [
+      {"group": "Gemini",     "window": "5h",     "used": 0.351, "reset": "2026-12-02T00:39:02+00:00"},
+      {"group": "Gemini",     "window": "weekly", "used": 0.15,  "reset": "2026-12-08T06:10:57+00:00"},
+      {"group": "Claude/GPT", "window": "5h",     "used": 0.0,   "reset": null}
+    ]
+  },
+  "z@gmail.com": { "retry_at": "2026-12-01T21:45:00+00:00" }
+}

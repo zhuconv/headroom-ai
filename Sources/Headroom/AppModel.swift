@@ -261,39 +261,59 @@ final class AppModel {
         startLoop()
     }
 
-    /// The "Add account → Antigravity" action: import whatever `agy` holds,
-    /// show it, and check its quota straight away.
+    /// The "Add account → Antigravity" action: import whatever `agy`/`agyswap`
+    /// holds, show it, and check its quota straight away.
     func addGoogleAccounts() {
-        importGoogleAccounts()
-        loadAccounts()
-        refreshNow()
+        Task {
+            await importGoogleAccountsAsync()
+            refreshNow()
+        }
     }
 
-    /// Brings the Antigravity (`agy`) logins into the account list without a
-    /// second sign-in: it reads the credentials `agy` already stored and
-    /// upserts one entry per Google account. Re-running it (at launch, or from
-    /// the "Add account" menu) refreshes the stored token and clears a stale
-    /// signed-out flag, since `upsert` writes the fresh entry over the old one.
-    ///
-    /// Everything here is best-effort: a declined keychain read, or no `agy`
-    /// login at all, simply adds nothing. The quota itself is fetched later by
-    /// `GoogleUsageClient`, which re-reads the keychain each poll.
+    /// Brings the Antigravity logins into the account list without a second
+    /// sign-in. Spawns the async import (at launch, or from "Add account"); the
+    /// rows appear a beat later when it finishes. Previously imported Google
+    /// accounts are already in the store and show immediately.
     func importGoogleAccounts() {
-        guard let credentials = try? GoogleCredentialStore.keychain().credentials() else { return }
-        for credential in credentials {
-            // A login the blob did not name still deserves a row; the single
-            // Antigravity account `agy` holds has a stable placeholder address.
-            let email = credential.email ?? "antigravity"
-            let account = Account(
-                provider: .google,
-                email: email,
-                accessToken: credential.accessToken,
-                refreshToken: credential.refreshToken ?? "",
-                expiresAt: credential.expiresAt ?? .distantPast,
-                accountId: credential.project
-            )
-            try? store.upsert(account)
+        Task { await importGoogleAccountsAsync() }
+    }
+
+    /// Upserts one entry per Antigravity account, preferring `agyswap`'s
+    /// multi-account store when the user has it: every login `agyswap` knows,
+    /// each kept fresh by `agyswap` itself (no token stored here — the quota is
+    /// read back through `AgyswapReader`). When `agyswap` is absent or empty, it
+    /// falls back to the single live `agy` login from the keychain, carrying its
+    /// token for `GoogleUsageClient` to use directly.
+    ///
+    /// Best-effort throughout: nothing found simply adds nothing, and `upsert`
+    /// writes a fresh entry over the old one, clearing a stale signed-out flag.
+    func importGoogleAccountsAsync() async {
+        let entries = await AgyswapReader.shared.entries()
+        if entries.isEmpty {
+            guard let credentials = try? GoogleCredentialStore.keychain().credentials() else {
+                loadAccounts()
+                return
+            }
+            for credential in credentials {
+                // A login the blob did not name still deserves a row; the single
+                // Antigravity account `agy` holds has a stable placeholder address.
+                try? store.upsert(Account(
+                    provider: .google,
+                    email: credential.email ?? "antigravity",
+                    accessToken: credential.accessToken,
+                    refreshToken: credential.refreshToken ?? "",
+                    expiresAt: credential.expiresAt ?? .distantPast,
+                    accountId: credential.project
+                ))
+            }
+        } else {
+            // One row per address; the token lives in `agyswap`, not here, and
+            // the usage comes back through `AgyswapReader` at poll time.
+            for entry in entries {
+                try? store.upsert(Account(provider: .google, email: entry.email))
+            }
         }
+        loadAccounts()
     }
 
     /// See `MenuBarReading.all` — the logic lives in the core so it can be

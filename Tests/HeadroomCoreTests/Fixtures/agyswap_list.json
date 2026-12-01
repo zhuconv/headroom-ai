@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "accounts": [
+    { "slot": "1", "email": "a@gmail.com", "alias": null, "active": true, "disabled": false, "disabled_reason": null, "error": null, "stale": false,
+      "pools": [
+        {"group": "Gemini",     "window": "5h",     "used": 0.351, "reset": "2026-12-02T00:39:02+00:00"},
+        {"group": "Gemini",     "window": "weekly", "used": 0.15,  "reset": "2026-12-08T06:10:57+00:00"},
+        {"group": "Claude/GPT", "window": "5h",     "used": 0.0,   "reset": null},
+        {"group": "Claude/GPT", "window": "weekly", "used": 0.0,   "reset": null}
+      ] },
+    { "slot": "2", "email": "b@gmail.com", "active": false, "disabled": false, "error": null, "stale": true,
+      "pools": [
+        {"group": "Gemini", "window": "5h",     "used": 0.8, "reset": "2026-12-02T01:00:00+00:00"},
+        {"group": "Gemini", "window": "weekly", "used": 0.6, "reset": "2026-12-09T00:00:00+00:00"}
+      ] },
+    { "slot": "3", "email": "c@gmail.com", "active": false, "disabled": false, "error": "rate limited (HTTP 429)", "stale": false, "pools": [] },
+    { "slot": "4", "email": "d@gmail.com", "active": false, "disabled": true, "disabled_reason": "token revoked", "error": null, "pools": [] }
+  ]
+}
