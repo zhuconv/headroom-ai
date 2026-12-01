@@ -72,9 +72,12 @@ public enum HeadroomConstants {
     /// Resolves a consumer login's `cloudaicompanionProject` when the stored
     /// credential did not carry one. Read-only, token-authenticated.
     public static let googleLoadCodeAssistURL = URL(string: "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist")!
-    /// Mirrors `agy`'s own User-Agent shape. No personal data, and no pinned
-    /// value the endpoint validates strictly — the Bearer token is the auth.
-    public static let googleUserAgent = "antigravity/1.5.21 (darwin/arm64)"
+    /// Must carry the `/cli/` product path, as `agy` does. Without it,
+    /// `daily-cloudcode-pa` reads `antigravity/1.5.21` as an OLD Antigravity IDE
+    /// build (the IDE is on 2.x) and strips the entire "Gemini Models" quota
+    /// group — leaving only the third-party "Claude and GPT models" group, so
+    /// the account's real Gemini usage never shows. No personal data here.
+    public static let googleUserAgent = "antigravity/cli/1.5.21 (darwin/arm64)"
 
     /// Where the app looks for a newer release. Unauthenticated, so GitHub
     /// allows sixty of these an hour per address, which is far more than a

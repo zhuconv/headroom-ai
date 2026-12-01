@@ -7,34 +7,44 @@ private func googleFixture() throws -> Data {
     return try Data(contentsOf: #require(url))
 }
 
-@Test func parsesEachEnabledBucketAsAUsedWindow() throws {
-    let usage = try GoogleUsage.parse(googleFixture(), fetchedAt: Date())
-    // Fraction remaining becomes percent used: 0.25 left -> 75% used; a full
-    // 1.0 left -> 0% used. The disabled bucket and the one with no fraction
-    // are left out, and the group's duplicate of "Gemini 4 Pro" is collapsed.
-    #expect(usage.scoped.map(\.label) == ["Gemini 4 Pro", "Gemini 4 Flash"])
-    #expect(usage.scoped.map { Int($0.percent) } == [75, 0])
-    #expect(usage.session == nil)
-    #expect(usage.weekly == nil)
-    #expect(usage.windows.count == 2)
+@Test func userAgentCarriesTheCliProductPath() {
+    // Without `/cli/`, daily-cloudcode-pa hides the whole Gemini Models group.
+    #expect(HeadroomConstants.googleUserAgent.hasPrefix("antigravity/cli/"))
 }
 
-@Test func readsTheResetTimeIncludingFractionalSeconds() throws {
+@Test func mapsGeminiFiveHourToTopAndWeeklyToBottom() throws {
+    // The real two-group response: the Gemini five-hour window reads on top
+    // ("5 hours"), the weekly below ("Week") — the Claude/Codex layout — and
+    // the third-party "Claude and GPT models" group is excluded entirely.
     let usage = try GoogleUsage.parse(googleFixture(), fetchedAt: Date())
-    #expect(usage.scoped.first?.resetsAt == AnthropicUsage.date("2026-12-01T23:00:00Z"))
-    #expect(usage.scoped.last?.resetsAt == AnthropicUsage.date("2026-12-02T08:00:00.500000Z"))
+    #expect(usage.windows.map(\.label) == ["5 hours", "Week"])
+    #expect(usage.session?.label == "5 hours")
+    #expect(usage.weekly?.label == "Week")
+    // 0.65 remaining -> 35% used; 0.85 remaining -> 15% used.
+    #expect(usage.session.map { Int($0.percent) } == 35)
+    #expect(usage.weekly.map { Int($0.percent) } == 15)
+    #expect(usage.scoped.isEmpty)
+    #expect(usage.session?.resetsAt == AnthropicUsage.date("2026-12-02T00:39:02Z"))
+    #expect(usage.weekly?.resetsAt == AnthropicUsage.date("2026-12-08T06:10:57Z"))
 }
 
 @Test func worstPercentDrivesTheMenuBarForGoogle() throws {
     let usage = try GoogleUsage.parse(googleFixture(), fetchedAt: Date())
-    #expect(usage.worstPercent == 75)
-    #expect(usage.knownPercent == 75)
+    #expect(usage.worstPercent == 35)   // the five-hour window is the fuller one
+    #expect(usage.knownPercent == 35)
 }
 
-@Test func aFractionAboveOneIsClampedToZeroUsed() throws {
-    let data = Data(#"{"buckets":[{"displayName":"X","remainingFraction":1.01}]}"#.utf8)
+@Test func aResponseWithOnlyThirdPartyBucketsShowsNothing() throws {
+    // Claude/GPT-via-Antigravity only, all unused: it must NOT masquerade as
+    // Gemini usage sitting at 0%.
+    let data = Data(#"""
+    {"groups":[{"displayName":"Claude and GPT models","buckets":[
+        {"bucketId":"3p-weekly","window":"weekly","remainingFraction":1},
+        {"bucketId":"3p-5h","window":"5h","remainingFraction":1}]}]}
+    """#.utf8)
     let usage = try GoogleUsage.parse(data, fetchedAt: Date())
-    #expect(usage.scoped.first?.percent == 0)
+    #expect(usage.windows.isEmpty)
+    #expect(usage.knownPercent == nil)
 }
 
 @Test func anEmptyQuotaResponseIsNoWindowsRatherThanZeroes() throws {
@@ -43,19 +53,22 @@ private func googleFixture() throws -> Data {
     #expect(usage.knownPercent == nil)
 }
 
-@Test func trimsAccountLimitLabelsAndKeepsModelNames() throws {
-    // The two account-level buckets Google actually returns, plus a per-model
-    // one. "… Limit Remaining" is dropped (it clashes with the percent-used
-    // number and overflows the column); a model name is untouched.
+@Test func perModelBucketsListBelowWithTrimmedLabels() throws {
+    // Tiers that report per-model buckets (no gemini-5h/gemini-weekly ids) list
+    // them as scoped rows; "… Limit Remaining" is trimmed, model names kept,
+    // a fraction above 1.0 is clamped, disabled/unknown buckets dropped.
     let data = Data(#"""
-    {"buckets":[{"displayName":"Weekly Limit Remaining","remainingFraction":0.0},
-                {"displayName":"Five Hour Limit Remaining","remainingFraction":1.0},
-                {"displayName":"Gemini 4 Pro","remainingFraction":0.5}]}
+    {"buckets":[{"displayName":"Weekly Limit Remaining","window":"weekly","remainingFraction":0.0},
+                {"displayName":"Gemini 4 Pro","remainingFraction":0.5},
+                {"displayName":"Over","remainingFraction":1.01},
+                {"displayName":"Off","remainingFraction":0.2,"disabled":true}]}
     """#.utf8)
     let usage = try GoogleUsage.parse(data, fetchedAt: Date())
-    #expect(usage.scoped.map(\.label) == ["Weekly", "Five Hour", "Gemini 4 Pro"])
-    // And the direction: 0.0 remaining is fully used, 1.0 remaining is unused.
-    #expect(usage.scoped.map { Int($0.percent) } == [100, 0, 50])
+    // "Weekly Limit Remaining" has window "weekly" -> it fills the weekly slot.
+    #expect(usage.weekly?.label == "Week")
+    #expect(usage.weekly.map { Int($0.percent) } == 100)
+    #expect(usage.scoped.map(\.label) == ["Gemini 4 Pro", "Over"])
+    #expect(usage.scoped.map { Int($0.percent) } == [50, 0])
 }
 
 // MARK: - Credential blob (the real agy shape)

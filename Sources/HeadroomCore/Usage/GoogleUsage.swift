@@ -60,48 +60,67 @@ public enum GoogleUsage {
         return "Quota"
     }
 
-    /// A single bucket becomes a window only when it is enabled and actually
-    /// reports a fraction. Fractions outside 0…1 are clamped — the server has
-    /// been seen to answer a hair above 1.0 right after a reset.
-    static func window(_ bucket: Response.Bucket) -> LimitWindow? {
+    /// A bucket becomes a window only when it is enabled and reports a fraction.
+    /// `label` is passed in so the two account windows read "5 hours" / "Week"
+    /// like the other providers, while per-model buckets keep their own name.
+    /// Fractions outside 0…1 are clamped — the server has been seen to answer a
+    /// hair above 1.0 right after a reset.
+    static func window(_ bucket: Response.Bucket, label: String) -> LimitWindow? {
         guard bucket.disabled != true, let fraction = bucket.remainingFraction else { return nil }
         let used = (1 - min(max(fraction, 0), 1)) * 100
-        return LimitWindow(
-            percent: used,
-            resetsAt: AnthropicUsage.date(bucket.resetTime),
-            label: label(bucket)
-        )
+        return LimitWindow(percent: used, resetsAt: AnthropicUsage.date(bucket.resetTime), label: label)
     }
 
-    /// All the buckets the response carries, top-level and grouped alike, in a
-    /// stable order and with duplicates (same label) collapsed to the first —
-    /// a group often repeats a top-level bucket.
-    static func windows(from response: Response) -> [LimitWindow] {
+    /// The buckets that belong to THIS account's own usage — every bucket the
+    /// response carries, top-level and grouped, minus the third-party group.
+    ///
+    /// Antigravity reports a "Claude and GPT models" group (`3p-weekly`,
+    /// `3p-5h`) beside "Gemini Models" (`gemini-weekly`, `gemini-5h`), and the
+    /// two groups give their buckets the SAME display names. The 3p group is the
+    /// Claude/GPT quota reached THROUGH Antigravity, not Gemini usage, and for a
+    /// consumer it sits unused at 0%; shown, its 0% bars would masquerade as
+    /// Gemini. It is tagged by a `3p-` bucket id, which is how it is dropped.
+    static func ownBuckets(_ response: Response) -> [Response.Bucket] {
         let flat = (response.buckets ?? []) + (response.groups ?? []).flatMap { $0.buckets ?? [] }
-        var seen = Set<String>()
-        var windows: [LimitWindow] = []
-        for bucket in flat {
-            guard let window = window(bucket) else { continue }
-            if seen.insert(window.label).inserted { windows.append(window) }
-        }
-        return windows
+        return flat.filter { !($0.bucketId?.hasPrefix("3p-") ?? false) }
     }
 
     public static func parse(_ data: Data, fetchedAt: Date) throws -> AccountUsage {
         let response = try JSONDecoder().decode(Response.self, from: data)
-        // Google has no 5-hour/weekly split the way the others do; every bucket
-        // is its own scoped window. `session`/`weekly` stay nil, so the row and
-        // the menu-bar metric read exactly these.
+        let buckets = ownBuckets(response)
+
+        // The 5-hour window on top and the weekly below — the order Claude Code
+        // and Codex use. Each is found by its bucket id, falling back to the
+        // `window` field ("5h" / "weekly").
+        func index(id: String, window: String) -> Int? {
+            buckets.firstIndex { $0.bucketId == id } ?? buckets.firstIndex { $0.window == window }
+        }
+        let fiveHourAt = index(id: "gemini-5h", window: "5h")
+        let weeklyAt = index(id: "gemini-weekly", window: "weekly")
+        let session = fiveHourAt.flatMap { window(buckets[$0], label: "5 hours") }
+        let weekly = weeklyAt.flatMap { window(buckets[$0], label: "Week") }
+
+        // Anything left — per-model buckets on tiers that report them — lists
+        // below, deduplicated, with the two account windows already taken out.
+        let taken = Set([fiveHourAt, weeklyAt].compactMap { $0 })
+        var seen = Set<String>()
+        var scoped: [LimitWindow] = []
+        for (i, bucket) in buckets.enumerated() where !taken.contains(i) {
+            guard let w = window(bucket, label: label(bucket)) else { continue }
+            if seen.insert(bucket.bucketId ?? w.label).inserted { scoped.append(w) }
+        }
+
+        // A response with only the third-party group leaves all three empty, so
+        // `windows` is empty and `knownPercent` is nil — no fake 0% Gemini bars.
         return AccountUsage(
-            session: nil,
-            weekly: nil,
-            scoped: windows(from: response),
+            session: session,
+            weekly: weekly,
+            scoped: scoped,
             fetchedAt: fetchedAt,
             staleness: .fresh,
-            // Banked resets are reported here but deliberately not surfaced as a
-            // claimable credit yet: claiming one goes through a separate
-            // endpoint with its own risks, and a redeem button that cannot
-            // actually redeem is worse than none. Left for a later pass.
+            // Banked resets are parsed but deliberately not surfaced as a
+            // claimable credit yet: a redeem button that cannot redeem is worse
+            // than none. Left for a later pass.
             resets: nil
         )
     }
