@@ -131,6 +131,17 @@ public actor Poller {
 
         do {
             let result = try await provider.fetch(account: current)
+            // Older Agyswap imports have no refresh token of their own. A
+            // fresh external reading repairs a false reauth flag left by an
+            // empty-token renewal. Read the stored row again so a concurrent
+            // browser login or removal is never overwritten by this check.
+            if current.provider == .google, current.refreshToken.isEmpty,
+               result.staleness == .fresh,
+               var stored = (try? store.load())?.first(where: { $0.id == current.id }),
+               stored.refreshToken.isEmpty, stored.needsReauth {
+                stored.needsReauth = false
+                try? store.update(stored)
+            }
             failureCount[account.id] = 0
             nextDueAt[account.id] = now.addingTimeInterval(max(interval, Self.minimumInterval))
             // This fetch started (`now`, captured above) before a reset was
@@ -224,6 +235,12 @@ public actor Poller {
         // an unreadable store) falls back to the copy passed in; `update`
         // below then writes nothing back for it.
         let newest = (try? store.load())?.first(where: { $0.id == account.id }) ?? account
+        // Tokenless Google imports read through the external credential/usage
+        // fallback. Renewing an empty grant would reject them before that
+        // reader can run. Browser accounts still renew their own token below.
+        if newest.provider == .google, newest.refreshToken.isEmpty {
+            return .ready(newest)
+        }
         guard Self.needsTokenRefresh(account: newest, now: now), let provider = oauth[account.provider] else {
             return .ready(newest)
         }
