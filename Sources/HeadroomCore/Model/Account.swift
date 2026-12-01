@@ -3,14 +3,18 @@ import Foundation
 public enum Provider: String, Codable, Sendable, CaseIterable {
     case anthropic
     case openai
+    /// Google's Code Assist, signed in through the Antigravity CLI (`agy`).
+    case google
 
     /// The products' own names. Anthropic's CLI is Claude Code; OpenAI's is
     /// Codex. "Claude" alone would name the model, not the thing whose limit
-    /// this is.
+    /// this is. Google's is Antigravity — the CLI Headroom borrows the token
+    /// from — not "Gemini", which is the model.
     public var displayName: String {
         switch self {
         case .anthropic: "Claude Code"
         case .openai: "Codex"
+        case .google: "Antigravity"
         }
     }
 }
@@ -65,6 +69,9 @@ public struct Account: Codable, Sendable, Equatable, Identifiable {
         switch provider {
         case .anthropic: organizationUUID
         case .openai: accountId
+        // The Code Assist project, when one is known, distinguishes two logins
+        // of the same Google address — the same role `accountId` plays for Codex.
+        case .google: accountId
         }
     }
 

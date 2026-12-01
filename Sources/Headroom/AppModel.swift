@@ -228,6 +228,10 @@ final class AppModel {
             providers: [
                 .anthropic: AnthropicUsageClient(),
                 .openai: CodexUsageClient(),
+                // No OAuth entry for Google on purpose: Headroom borrows the
+                // token the `agy` CLI already holds (read fresh each poll) and
+                // never refreshes it itself, so it carries no Google secret.
+                .google: GoogleUsageClient(),
             ],
             oauth: [
                 .anthropic: AnthropicOAuth(),
@@ -242,6 +246,10 @@ final class AppModel {
             sortModes[provider.rawValue] = preferences.sortMode(for: provider)
             manualOrders[provider.rawValue] = preferences.manualOrder(for: provider)
         }
+        // Pick up any Antigravity logins `agy` has stored, so they appear
+        // without a sign-in. Silent when none are found or the keychain read is
+        // declined — it never blocks launch.
+        importGoogleAccounts()
         loadAccounts()
         // At launch, not only when Settings is opened. A permission granted in
         // an earlier session can be gone — revoked in System Settings, or
@@ -251,6 +259,41 @@ final class AppModel {
         // that looks fine.
         checkNotificationAuthorization()
         startLoop()
+    }
+
+    /// The "Add account → Antigravity" action: import whatever `agy` holds,
+    /// show it, and check its quota straight away.
+    func addGoogleAccounts() {
+        importGoogleAccounts()
+        loadAccounts()
+        refreshNow()
+    }
+
+    /// Brings the Antigravity (`agy`) logins into the account list without a
+    /// second sign-in: it reads the credentials `agy` already stored and
+    /// upserts one entry per Google account. Re-running it (at launch, or from
+    /// the "Add account" menu) refreshes the stored token and clears a stale
+    /// signed-out flag, since `upsert` writes the fresh entry over the old one.
+    ///
+    /// Everything here is best-effort: a declined keychain read, or no `agy`
+    /// login at all, simply adds nothing. The quota itself is fetched later by
+    /// `GoogleUsageClient`, which re-reads the keychain each poll.
+    func importGoogleAccounts() {
+        guard let credentials = try? GoogleCredentialStore.keychain().credentials() else { return }
+        for credential in credentials {
+            // A login the blob did not name still deserves a row; the single
+            // Antigravity account `agy` holds has a stable placeholder address.
+            let email = credential.email ?? "antigravity"
+            let account = Account(
+                provider: .google,
+                email: email,
+                accessToken: credential.accessToken,
+                refreshToken: credential.refreshToken ?? "",
+                expiresAt: credential.expiresAt ?? .distantPast,
+                accountId: credential.project
+            )
+            try? store.upsert(account)
+        }
     }
 
     /// See `MenuBarReading.all` — the logic lives in the core so it can be

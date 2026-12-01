@@ -385,6 +385,9 @@ struct MenuContentView: View {
             Menu("Add account") {
                 Button("Claude Code") { model.startLogin(provider: .anthropic) }
                 Button("Codex") { model.startLogin(provider: .openai) }
+                // Not a browser sign-in: this pulls in the login the Antigravity
+                // CLI (`agy`) already holds.
+                Button("Antigravity (from agy)") { model.addGoogleAccounts() }
             }
             .menuStyle(.borderlessButton)
             .fixedSize()

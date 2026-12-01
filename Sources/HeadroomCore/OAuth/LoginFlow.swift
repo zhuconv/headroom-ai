@@ -22,6 +22,12 @@ public final class LoginFlow: @unchecked Sendable {
         switch provider {
         case .anthropic: AnthropicOAuth()
         case .openai: OpenAIOAuth()
+        // Google is not signed in through this browser flow — its accounts are
+        // imported from `agy` (see `AppModel.importGoogleAccounts`). This arm
+        // only keeps the switch exhaustive; `logIn(provider: .google)` throws
+        // `incompleteCodexIdentity` in `accountIdentity` rather than reaching a
+        // browser.
+        case .google: AnthropicOAuth()
         }
     }
 
@@ -34,6 +40,7 @@ public final class LoginFlow: @unchecked Sendable {
         switch provider {
         case .anthropic: "/callback"
         case .openai: "/auth/callback"
+        case .google: "/callback"
         }
     }
 
@@ -202,6 +209,11 @@ public final class LoginFlow: @unchecked Sendable {
                 plan: auth?["chatgpt_plan_type"] as? String,
                 accountId: accountId
             )
+        case .google:
+            // Google accounts do not come through this browser flow; they are
+            // imported from `agy` with their identity already known. Reaching
+            // here means `logIn(provider: .google)` was called by mistake.
+            throw OAuthError.incompleteCodexIdentity
         }
     }
 }

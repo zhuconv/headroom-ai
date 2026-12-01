@@ -172,11 +172,24 @@ public actor Poller {
             // token will never start working. Patient retrying achieves
             // nothing — the account has to be signed in again, and the row has
             // to say so.
-            var flagged = current
-            flagged.needsReauth = true
-            try? store.update(flagged)
+            //
+            // But only a provider this app can actually re-authenticate gets
+            // `needsReauth` and its browser button. A provider with no OAuth
+            // path here (Google, whose token is borrowed from the `agy` CLI)
+            // cannot be signed in from inside Headroom, so flagging it would
+            // show a button that re-auths nothing — and would stay stuck even
+            // after `agy` renews the token, since a later success does not
+            // clear the flag. It gets a plain message instead and recovers on
+            // its own the moment a fresh token appears in the keychain.
+            if oauth[account.provider] != nil {
+                var flagged = current
+                flagged.needsReauth = true
+                try? store.update(flagged)
+                await increaseBackoff(account.id)
+                return await lastValueOr(account: account, description: "Rejected by the provider. Sign in again to renew it.")
+            }
             await increaseBackoff(account.id)
-            return await lastValueOr(account: account, description: "Rejected by the provider. Sign in again to renew it.")
+            return await lastValueOr(account: account, description: "Signed out. Open Antigravity (agy) to refresh it.")
         } catch {
             await increaseBackoff(account.id)
             return await lastValueOr(account: account, description: "No connection.")

@@ -1,0 +1,50 @@
+{
+  "buckets": [
+    {
+      "bucketId": "gemini-4-pro",
+      "displayName": "Gemini 4 Pro",
+      "window": "WINDOW_FIVE_HOUR",
+      "remainingFraction": 0.25,
+      "resetTime": "2026-12-01T23:00:00Z"
+    },
+    {
+      "bucketId": "gemini-4-flash",
+      "displayName": "Gemini 4 Flash",
+      "window": "WINDOW_DAY",
+      "remainingFraction": 1.0,
+      "resetTime": "2026-12-02T08:00:00.500000Z"
+    },
+    {
+      "bucketId": "disabled-model",
+      "displayName": "Retired",
+      "remainingFraction": 0.5,
+      "disabled": true
+    },
+    {
+      "bucketId": "no-fraction",
+      "displayName": "Unknown"
+    }
+  ],
+  "groups": [
+    {
+      "displayName": "Pro models",
+      "buckets": [
+        {
+          "bucketId": "gemini-4-pro",
+          "displayName": "Gemini 4 Pro",
+          "remainingFraction": 0.25,
+          "resetTime": "2026-12-01T23:00:00Z"
+        }
+      ]
+    }
+  ],
+  "bankedResets": [
+    {
+      "resetId": "reset-1",
+      "displayLabel": "One quota reset",
+      "expireTime": "2026-12-20T00:00:00Z",
+      "claimable": true,
+      "remainingCount": 1
+    }
+  ]
+}
