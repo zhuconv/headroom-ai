@@ -385,9 +385,11 @@ struct MenuContentView: View {
             Menu("Add account") {
                 Button("Claude Code") { model.startLogin(provider: .anthropic) }
                 Button("Codex") { model.startLogin(provider: .openai) }
-                // Not a browser sign-in: this pulls in the login the Antigravity
-                // CLI (`agy`) already holds.
-                Button("Antigravity (from agy)") { model.addGoogleAccounts() }
+                // Not a browser sign-in: Antigravity's quota is tied to the
+                // login `agy` mints, so this captures whatever `agy` is signed
+                // into (through `agyswap`, when installed — otherwise the single
+                // keychain login). For a second account, switch `agy` and add again.
+                Button("Antigravity (current agy login)") { model.addGoogleAccounts() }
             }
             .menuStyle(.borderlessButton)
             .fixedSize()

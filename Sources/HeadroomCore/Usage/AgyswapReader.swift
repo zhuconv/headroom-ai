@@ -43,6 +43,20 @@ public actor AgyswapReader {
         entries().first { $0.email.caseInsensitiveCompare(email) == .orderedSame }
     }
 
+    /// Capture the account `agy` is currently signed into (`agyswap add`) so it
+    /// joins the multi-account list — the login was minted by Antigravity's own
+    /// client, so its quota pool is the one `agy` shows. For a second account,
+    /// sign `agy` into it and capture again. The cache is dropped so the next
+    /// read reflects the new account. Returns false when `agyswap` is not
+    /// installed, so the caller can fall back to the keychain import.
+    @discardableResult
+    public func capture() -> Bool {
+        guard let path = binaryPath() else { return false }
+        _ = run(path, arguments: ["add"])
+        cached = nil
+        return true
+    }
+
     private func load() -> [AgyswapUsage.Entry] {
         if let path = binaryPath(),
            let data = run(path, arguments: ["list", "--json"]),

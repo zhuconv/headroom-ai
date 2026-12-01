@@ -261,10 +261,14 @@ final class AppModel {
         startLoop()
     }
 
-    /// The "Add account → Antigravity" action: import whatever `agy`/`agyswap`
-    /// holds, show it, and check its quota straight away.
+    /// The "Add account → Antigravity" action: capture the account `agy` is
+    /// currently signed into (via `agyswap`) so it joins the list, then show it
+    /// and check its quota straight away. For a second account, switch `agy` and
+    /// run this again. When `agyswap` is not installed, `capture` is a no-op and
+    /// this falls back to importing the single live `agy` login from the keychain.
     func addGoogleAccounts() {
         Task {
+            await AgyswapReader.shared.capture()
             await importGoogleAccountsAsync()
             refreshNow()
         }
