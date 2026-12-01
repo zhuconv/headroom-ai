@@ -22,12 +22,8 @@ public final class LoginFlow: @unchecked Sendable {
         switch provider {
         case .anthropic: AnthropicOAuth()
         case .openai: OpenAIOAuth()
-        // Google is not signed in through this browser flow — its accounts are
-        // imported from `agy` (see `AppModel.importGoogleAccounts`). This arm
-        // only keeps the switch exhaustive; `logIn(provider: .google)` throws
-        // `incompleteCodexIdentity` in `accountIdentity` rather than reaching a
-        // browser.
-        case .google: AnthropicOAuth()
+        // Antigravity: the browser sign-in with `agy`'s own OAuth client.
+        case .google: GoogleOAuth()
         }
     }
 
@@ -40,7 +36,9 @@ public final class LoginFlow: @unchecked Sendable {
         switch provider {
         case .anthropic: "/callback"
         case .openai: "/auth/callback"
-        case .google: "/callback"
+        // The path `agy`'s own loopback sign-in uses
+        // (`http://localhost:<port>/auth/callback`).
+        case .google: "/auth/callback"
         }
     }
 
@@ -52,7 +50,13 @@ public final class LoginFlow: @unchecked Sendable {
 
     /// The version the app uses.
     public func logIn(provider: Provider) async throws -> Account {
-        try await logIn(
+        // Google signs in with `agy`'s own OAuth client. Without `agy` installed
+        // there is no client to name in the sign-in URL — say so here, before a
+        // browser opens on Google's error page.
+        if provider == .google, AgyOAuthClients.installed() == nil {
+            throw OAuthError.googleClientUnavailable
+        }
+        return try await logIn(
             provider: provider,
             providerFactory: { _ in Self.defaultProvider(provider) }
         )
@@ -210,10 +214,15 @@ public final class LoginFlow: @unchecked Sendable {
                 accountId: accountId
             )
         case .google:
-            // Google accounts do not come through this browser flow; they are
-            // imported from `agy` with their identity already known. Reaching
-            // here means `logIn(provider: .google)` was called by mistake.
-            throw OAuthError.incompleteCodexIdentity
+            // The `openid` + email scopes put the address in the `id_token`;
+            // the userinfo endpoint is the fallback. No address, no account —
+            // a stand-in would collide with (or overwrite) another entry.
+            var email = tokens.idToken.flatMap { JWT.claims($0)["email"] as? String }
+            if email?.isEmpty ?? true {
+                email = await GoogleOAuth.userinfoEmail(accessToken: tokens.accessToken)
+            }
+            guard let email, !email.isEmpty else { throw OAuthError.incompleteGoogleIdentity }
+            return Identity(email: email, plan: nil, accountId: nil)
         }
     }
 }

@@ -2,14 +2,15 @@ import Foundation
 
 /// Fetches Antigravity / Gemini quota for one account.
 ///
-/// Two sources, in order. When `agyswap` (the multi-account switcher) is
-/// installed, `AgyswapReader` has every account's usage already refreshed and
-/// Headroom holds no Google token at all. Otherwise Headroom reads the single
-/// login `agy` holds in the keychain and calls the quota endpoint itself — it
-/// does NOT refresh that token (which would need Google's client secret), so an
-/// expired token with `agy` not running to renew it surfaces as `unauthorized`,
-/// which the row turns into "open Antigravity to refresh" rather than a dead bar
-/// pretending to be live.
+/// The token, in order of preference:
+///  1. The account's own — what the browser sign-in stored, which `Poller`
+///     renews through `GoogleOAuth` before it lapses (an account imported from
+///     `agy` earlier is renewed the same way).
+///  2. The live `agy` login in the keychain, when it is this address and still
+///     valid — read only when the account's own token is not usable.
+///  3. Without either, `agyswap`'s reading for this address, if it has one.
+/// Nothing usable is `unauthorized`, which — Google having an OAuth path now —
+/// flags the row for a fresh browser sign-in, like Claude Code and Codex.
 public struct GoogleUsageClient: UsageProvider {
     private let session: URLSession
     private let store: GoogleCredentialStore
@@ -26,20 +27,20 @@ public struct GoogleUsageClient: UsageProvider {
     }
 
     public func fetch(account: Account) async throws -> AccountUsage {
-        // When `agyswap` is installed it has already refreshed every account and
-        // reported this one's Gemini usage — no token handled here. Only when it
-        // has nothing for this address does Headroom read the single live `agy`
-        // login from the keychain itself.
-        if let agyswap, let entry = await agyswap.entry(email: account.email) {
-            return entry.usage
+        var token: String? = !account.accessToken.isEmpty && account.expiresAt > Date() ? account.accessToken : nil
+        var credential: GoogleCredential?
+        if token == nil {
+            credential = (try? store.credentials())?.first {
+                matches($0, account) && !$0.accessToken.isEmpty && !$0.isExpired()
+            }
+            token = credential?.accessToken
         }
-
-        // Freshest token wins: re-read what `agy` holds right now, falling back
-        // to the copy the account was imported with.
-        let credential = (try? store.credentials())?.first { matches($0, account) }
-        let token = credential.map(\.accessToken) ?? account.accessToken
-        guard !token.isEmpty else { throw UsageError.unauthorized }
-        if credential?.isExpired() == true { throw UsageError.unauthorized }
+        guard let token else {
+            if let agyswap, let entry = await agyswap.entry(email: account.email) {
+                return entry.usage
+            }
+            throw UsageError.unauthorized
+        }
 
         var project = credential?.project ?? account.accountId
         if project == nil {

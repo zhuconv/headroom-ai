@@ -58,10 +58,25 @@ public enum HeadroomConstants {
     /// exactly what codex-check sends, and that is known to work.
     public static let openAIRefreshScope = "openid profile email"
 
-    /// Antigravity / Gemini (Google Code Assist). Headroom reads the token that
-    /// the `agy` CLI already stored and asks the same internal endpoint `agy`
-    /// uses for per-model quota; it neither signs Google in nor refreshes its
-    /// tokens, so no Google client id or secret lives here.
+    /// Antigravity / Gemini (Google Code Assist). Headroom signs Google in
+    /// through the browser with the `agy` CLI's own OAuth client — read from
+    /// the installed `agy` binary at run time (`AgyOAuthClients`), so no Google
+    /// client id or secret lives in this source — and renews the token itself.
+    /// The quota comes from the same internal endpoint `agy` uses.
+    public static let googleAuthorizeURL = URL(string: "https://accounts.google.com/o/oauth2/v2/auth")!
+    public static let googleTokenURL = URL(string: "https://oauth2.googleapis.com/token")!
+    public static let googleUserinfoURL = URL(string: "https://www.googleapis.com/oauth2/v2/userinfo")!
+    /// What `agy` signs in with: `cloud-platform` for Cloud Code, `cclog` and
+    /// `experimentsandconfigs` are Antigravity's own, and `openid` with the
+    /// email scope puts the account's address in the `id_token`.
+    public static let googleScopes = [
+        "https://www.googleapis.com/auth/cloud-platform",
+        "https://www.googleapis.com/auth/userinfo.email",
+        "https://www.googleapis.com/auth/userinfo.profile",
+        "https://www.googleapis.com/auth/cclog",
+        "https://www.googleapis.com/auth/experimentsandconfigs",
+        "openid",
+    ].joined(separator: " ")
     ///
     /// The `daily-` host is the one `agy` itself calls, so the buckets match
     /// what `agy` shows — including the canary model families the stable

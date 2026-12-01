@@ -228,14 +228,14 @@ final class AppModel {
             providers: [
                 .anthropic: AnthropicUsageClient(),
                 .openai: CodexUsageClient(),
-                // No OAuth entry for Google on purpose: Headroom borrows the
-                // token the `agy` CLI already holds (read fresh each poll) and
-                // never refreshes it itself, so it carries no Google secret.
                 .google: GoogleUsageClient(),
             ],
             oauth: [
                 .anthropic: AnthropicOAuth(),
                 .openai: OpenAIOAuth(),
+                // Antigravity signs in through the browser with `agy`'s own
+                // OAuth client, and its tokens are renewed here like the others.
+                .google: GoogleOAuth(),
             ],
             redeemers: [
                 .anthropic: AnthropicResetClient(),
@@ -246,10 +246,6 @@ final class AppModel {
             sortModes[provider.rawValue] = preferences.sortMode(for: provider)
             manualOrders[provider.rawValue] = preferences.manualOrder(for: provider)
         }
-        // Pick up any Antigravity logins `agy` has stored, so they appear
-        // without a sign-in. Silent when none are found or the keychain read is
-        // declined — it never blocks launch.
-        importGoogleAccounts()
         loadAccounts()
         // At launch, not only when Settings is opened. A permission granted in
         // an earlier session can be gone — revoked in System Settings, or
@@ -259,65 +255,6 @@ final class AppModel {
         // that looks fine.
         checkNotificationAuthorization()
         startLoop()
-    }
-
-    /// The "Add account → Antigravity" action: capture the account `agy` is
-    /// currently signed into (via `agyswap`) so it joins the list, then show it
-    /// and check its quota straight away. For a second account, switch `agy` and
-    /// run this again. When `agyswap` is not installed, `capture` is a no-op and
-    /// this falls back to importing the single live `agy` login from the keychain.
-    func addGoogleAccounts() {
-        Task {
-            await AgyswapReader.shared.capture()
-            await importGoogleAccountsAsync()
-            refreshNow()
-        }
-    }
-
-    /// Brings the Antigravity logins into the account list without a second
-    /// sign-in. Spawns the async import (at launch, or from "Add account"); the
-    /// rows appear a beat later when it finishes. Previously imported Google
-    /// accounts are already in the store and show immediately.
-    func importGoogleAccounts() {
-        Task { await importGoogleAccountsAsync() }
-    }
-
-    /// Upserts one entry per Antigravity account, preferring `agyswap`'s
-    /// multi-account store when the user has it: every login `agyswap` knows,
-    /// each kept fresh by `agyswap` itself (no token stored here — the quota is
-    /// read back through `AgyswapReader`). When `agyswap` is absent or empty, it
-    /// falls back to the single live `agy` login from the keychain, carrying its
-    /// token for `GoogleUsageClient` to use directly.
-    ///
-    /// Best-effort throughout: nothing found simply adds nothing, and `upsert`
-    /// writes a fresh entry over the old one, clearing a stale signed-out flag.
-    func importGoogleAccountsAsync() async {
-        let entries = await AgyswapReader.shared.entries()
-        if entries.isEmpty {
-            guard let credentials = try? GoogleCredentialStore.keychain().credentials() else {
-                loadAccounts()
-                return
-            }
-            for credential in credentials {
-                // A login the blob did not name still deserves a row; the single
-                // Antigravity account `agy` holds has a stable placeholder address.
-                try? store.upsert(Account(
-                    provider: .google,
-                    email: credential.email ?? "antigravity",
-                    accessToken: credential.accessToken,
-                    refreshToken: credential.refreshToken ?? "",
-                    expiresAt: credential.expiresAt ?? .distantPast,
-                    accountId: credential.project
-                ))
-            }
-        } else {
-            // One row per address; the token lives in `agyswap`, not here, and
-            // the usage comes back through `AgyswapReader` at poll time.
-            for entry in entries {
-                try? store.upsert(Account(provider: .google, email: entry.email))
-            }
-        }
-        loadAccounts()
     }
 
     /// See `MenuBarReading.all` — the logic lives in the core so it can be
@@ -676,6 +613,15 @@ final class AppModel {
         }
         if case OAuthError.incompleteCodexIdentity = error {
             return "Codex did not return a complete account identity (email or account id). Try signing in again."
+        }
+        if case OAuthError.googleClientUnavailable = error {
+            return "Antigravity sign-in needs the Antigravity CLI (agy) installed — Headroom signs in with its configuration."
+        }
+        if case OAuthError.googleClientRejected = error {
+            return "Google did not accept the Antigravity CLI's sign-in configuration. Update agy and try again."
+        }
+        if case OAuthError.incompleteGoogleIdentity = error {
+            return "Google did not say which account signed in. Try again."
         }
         if error is AnthropicProfileError {
             return "Could not read the Claude account identity. Try again."

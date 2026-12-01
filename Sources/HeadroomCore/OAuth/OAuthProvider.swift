@@ -44,6 +44,14 @@ public enum OAuthError: Error, Equatable {
     /// workspace, `Account.id` is just `provider:email`) and would send usage
     /// requests without the required `ChatGPT-Account-Id` header.
     case incompleteCodexIdentity
+    /// The Antigravity CLI (`agy`) is not installed, or its binary carries no
+    /// OAuth client: Google is signed in with `agy`'s own client.
+    case googleClientUnavailable
+    /// None of `agy`'s OAuth client registrations was accepted for this token.
+    case googleClientRejected
+    /// Google returned no email for the account that signed in; storing it
+    /// under a stand-in address could overwrite another account.
+    case incompleteGoogleIdentity
 }
 
 public protocol OAuthProvider: Sendable {
