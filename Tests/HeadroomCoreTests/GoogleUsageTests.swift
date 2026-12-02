@@ -71,6 +71,40 @@ private func googleFixture() throws -> Data {
     #expect(usage.scoped.map { Int($0.percent) } == [50, 0])
 }
 
+@Test func repeatedAccountBucketsAppearOnlyOnce() throws {
+    let bucket = #"{"bucketId":"gemini-5h","displayName":"Five Hour Limit Remaining","window":"5h","remainingFraction":0.65,"resetTime":"2026-12-02T00:39:02Z"}"#
+    let data = Data("{\"buckets\":[\(bucket)],\"groups\":[{\"buckets\":[\(bucket)]}]}".utf8)
+    let usage = try GoogleUsage.parse(data, fetchedAt: Date())
+    #expect(usage.windows.count == 1)
+    #expect(usage.session?.label == "5 hours")
+    #expect(usage.session.map { Int($0.percent) } == 35)
+    #expect(usage.session?.resetsAt == AnthropicUsage.date("2026-12-02T00:39:02Z"))
+    #expect(usage.scoped.isEmpty)
+}
+
+@Test func unreadableAccountCopyDoesNotHideValidGroupedWindow() throws {
+    for unreadable in [#""disabled":true,"remainingFraction":0.1"#, #""disabled":false"#] {
+        let data = Data("""
+        {"buckets":[{"bucketId":"gemini-weekly","window":"weekly",\(unreadable)}],
+         "groups":[{"buckets":[{"bucketId":"gemini-weekly","window":"weekly","remainingFraction":0.85}]}]}
+        """.utf8)
+        let usage = try GoogleUsage.parse(data, fetchedAt: Date())
+        #expect(usage.windows.count == 1)
+        #expect(usage.weekly?.label == "Week")
+        #expect(usage.weekly.map { Int($0.percent) } == 15)
+        #expect(usage.scoped.isEmpty)
+    }
+}
+
+@Test func fallbackWindowWithoutBucketIdAlsoDeduplicates() throws {
+    let bucket = #"{"displayName":"Weekly Limit Remaining","window":"weekly","remainingFraction":0.5}"#
+    let data = Data("{\"buckets\":[\(bucket)],\"groups\":[{\"buckets\":[\(bucket)]}]}".utf8)
+    let usage = try GoogleUsage.parse(data, fetchedAt: Date())
+    #expect(usage.windows.map(\.label) == ["Week"])
+    #expect(usage.weekly?.percent == 50)
+    #expect(usage.scoped.isEmpty)
+}
+
 // MARK: - Credential blob (the real agy shape)
 
 /// go-keyring stores the secret as `go-keyring-base64:` + Base64(JSON).

@@ -87,7 +87,11 @@ public enum GoogleUsage {
 
     public static func parse(_ data: Data, fetchedAt: Date) throws -> AccountUsage {
         let response = try JSONDecoder().decode(Response.self, from: data)
-        let buckets = ownBuckets(response)
+        // Ignore unreadable copies before selecting a window: a disabled or
+        // incomplete top-level bucket must not hide a usable grouped copy.
+        let buckets = ownBuckets(response).filter {
+            $0.disabled != true && $0.remainingFraction != nil
+        }
 
         // The 5-hour window on top and the weekly below — the order Claude Code
         // and Codex use. Each is found by its bucket id, falling back to the
@@ -103,7 +107,9 @@ public enum GoogleUsage {
         // Anything left — per-model buckets on tiers that report them — lists
         // below, deduplicated, with the two account windows already taken out.
         let taken = Set([fiveHourAt, weeklyAt].compactMap { $0 })
-        var seen = Set<String>()
+        // A group may repeat an account bucket already selected above. Seed
+        // deduplication with those identities so it cannot reappear as scoped.
+        var seen = Set(taken.map { buckets[$0].bucketId ?? label(buckets[$0]) })
         var scoped: [LimitWindow] = []
         for (i, bucket) in buckets.enumerated() where !taken.contains(i) {
             guard let w = window(bucket, label: label(bucket)) else { continue }
