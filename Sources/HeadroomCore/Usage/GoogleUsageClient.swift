@@ -8,22 +8,15 @@ import Foundation
 ///     `agy` earlier is renewed the same way).
 ///  2. The live `agy` login in the keychain, when it is this address and still
 ///     valid — read only when the account's own token is not usable.
-///  3. Without either, `agyswap`'s reading for this address, if it has one.
 /// Nothing usable is `unauthorized`, which — Google having an OAuth path now —
 /// flags the row for a fresh browser sign-in, like Claude Code and Codex.
 public struct GoogleUsageClient: UsageProvider {
     private let session: URLSession
     private let store: GoogleCredentialStore
-    private let agyswap: AgyswapReader?
 
-    public init(
-        session: URLSession = .shared,
-        store: GoogleCredentialStore = .keychain(),
-        agyswap: AgyswapReader? = .shared
-    ) {
+    public init(session: URLSession = .shared, store: GoogleCredentialStore = .keychain()) {
         self.session = session
         self.store = store
-        self.agyswap = agyswap
     }
 
     public func fetch(account: Account) async throws -> AccountUsage {
@@ -35,12 +28,7 @@ public struct GoogleUsageClient: UsageProvider {
             }
             token = credential?.accessToken
         }
-        guard let token else {
-            if let agyswap, let entry = await agyswap.entry(email: account.email) {
-                return entry.usage
-            }
-            throw UsageError.unauthorized
-        }
+        guard let token else { throw UsageError.unauthorized }
 
         var project = credential?.project ?? account.accountId
         if project == nil {
