@@ -54,9 +54,18 @@ Signing in here creates its own token pair. It does **not** touch the accounts
 you are logged into in the `claude` or `codex` CLI, and those logins do not
 touch this app's.
 
-Adding a **Codex** account needs port 1455 free, because that is the only
-redirect address OpenAI accepts for this flow. It cannot run while
-`codex login` is waiting.
+Adding a **Codex** account through the browser needs port 1455 free, because
+that is the only redirect address OpenAI accepts for this flow. It cannot run
+while `codex login` is waiting.
+
+**Codex (device code)** is the other way in, the one `codex login --device-auth`
+uses. Nothing opens and no port is needed: the panel shows a one-time code, and
+you sign in at `auth.openai.com/codex/device` in any browser, on any device, and
+enter it there. That makes it the easy way to add an account other than the one
+your default browser is signed in to (use a private window, another profile or
+your phone), and it works while `codex login` holds port 1455. The code expires
+after 15 minutes. Entering it with an account already on the list signs that
+account in again with fresh tokens.
 
 Tokens are stored in your login keychain, under `pl.tarnaski.headroom`, and
 refreshed automatically, so you sign in once per account. Earlier versions kept

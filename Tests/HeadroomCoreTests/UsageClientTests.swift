@@ -14,6 +14,9 @@ final class MockProtocol: URLProtocol, @unchecked Sendable {
     /// Per-path answers, checked before `response` — for clients that make
     /// more than one request in a single call. Keyed by `url.path`.
     nonisolated(unsafe) static var routes: [String: (Int, Data)] = [:]
+    /// Answers handed out one per request, in order, before `routes` — for a
+    /// client that asks the same path more than once, such as one that polls.
+    nonisolated(unsafe) static var queued: [String: [(Int, Data)]] = [:]
     nonisolated(unsafe) static var requestedPaths: [String] = []
     nonisolated(unsafe) static var lastURL: URL? = nil
     nonisolated(unsafe) static var lastMethod: String? = nil
@@ -33,7 +36,8 @@ final class MockProtocol: URLProtocol, @unchecked Sendable {
         Self.lastMethod = request.httpMethod
         let path = request.url?.path ?? ""
         Self.requestedPaths.append(path)
-        let (statusCode, data) = Self.routes[path] ?? Self.response
+        let next = Self.queued[path]?.isEmpty == false ? Self.queued[path]?.removeFirst() : nil
+        let (statusCode, data) = next ?? Self.routes[path] ?? Self.response
         let response = HTTPURLResponse(url: request.url!, statusCode: statusCode, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
@@ -47,6 +51,7 @@ final class MockProtocol: URLProtocol, @unchecked Sendable {
     static func reset() {
         response = (200, Data())
         routes = [:]
+        queued = [:]
         requestedPaths = []
         lastURL = nil
         lastMethod = nil

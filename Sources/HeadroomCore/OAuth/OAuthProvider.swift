@@ -52,6 +52,11 @@ public enum OAuthError: Error, Equatable {
     /// Google returned no email for the account that signed in; storing it
     /// under a stand-in address could overwrite another account.
     case incompleteGoogleIdentity
+    /// OpenAI answered the request for a Codex one-time code with a 404, which
+    /// Codex reads as device-code sign-in not being enabled.
+    case deviceCodeUnavailable
+    /// Nobody entered the Codex one-time code within its fifteen minutes.
+    case deviceCodeExpired
 }
 
 public protocol OAuthProvider: Sendable {
@@ -95,18 +100,32 @@ enum TokenExchange {
         "refresh_token_invalidated",
     ]
 
+    /// How the fields travel. Both providers' token addresses take JSON; the
+    /// Codex device-code sign-in redeems its code as a form, the way Codex does.
+    enum Encoding {
+        case json
+        case form
+    }
+
     /// The single place where `invalid_grant` is decided — for both providers
     /// it means the same thing: this account has to be signed in again.
     static func perform(
         url: URL,
         fields: [String: String],
         previousRefresh: String?,
-        session: URLSession
+        session: URLSession,
+        encoding: Encoding = .json
     ) async throws -> Tokens {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: fields)
+        switch encoding {
+        case .json:
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: fields)
+        case .form:
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            request.httpBody = GoogleOAuth.formEncoded(fields)
+        }
 
         let (data, response) = try await session.data(for: request)
         let decoder = JSONDecoder()

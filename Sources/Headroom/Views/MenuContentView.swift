@@ -228,6 +228,13 @@ struct MenuContentView: View {
                 Button("Cancel") { model.cancelLogin() }
                     .buttonStyle(.borderless)
             }
+        case .deviceCode(nil):
+            bannerRow(text: "Asking OpenAI for a one-time code…", tint: .secondary) {
+                Button("Cancel") { model.cancelLogin() }
+                    .buttonStyle(.borderless)
+            }
+        case .deviceCode(let code?):
+            deviceCodeBanner(code)
         case .failed(_, let message):
             bannerRow(text: message, tint: .orange) {
                 Button("Dismiss") { model.dismissLoginState() }
@@ -255,6 +262,34 @@ struct MenuContentView: View {
                     .buttonStyle(.borderless)
             }
         }
+    }
+
+    /// The code is the whole of this sign-in, so it is large and selectable,
+    /// with the address to enter it at for a browser on another device. It
+    /// stays here until the sign-in ends, so reopening the panel finds it again.
+    private func deviceCodeBanner(_ code: String) -> some View {
+        let page = HeadroomConstants.openAIDeviceVerificationURL
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("To add a Codex account, sign in at \(page.host() ?? "")\(page.path()) in any browser, on any device, and enter this code. It expires in 15 minutes.")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(code)
+                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                    .textSelection(.enabled)
+                Spacer(minLength: 8)
+                Button("Copy") { model.copyDeviceCode() }
+                    .help("Copy the code")
+                Button("Open page") { model.openDeviceCodePage() }
+                    .help("Copy the code and open \(page.absoluteString) in your default browser")
+                Button("Cancel") { model.cancelLogin() }
+            }
+            .buttonStyle(.borderless)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 12)
+        .padding(.bottom, 4)
     }
 
     private func bannerRow(
@@ -385,6 +420,9 @@ struct MenuContentView: View {
             Menu("Add account") {
                 Button("Claude Code") { model.startLogin(provider: .anthropic) }
                 Button("Codex") { model.startLogin(provider: .openai) }
+                // `codex login --device-auth`: a one-time code entered in any
+                // browser, on any device, with no port to hold.
+                Button("Codex (device code)") { model.startCodexDeviceLogin() }
                 // A browser sign-in like the two above, with `agy`'s own OAuth
                 // client — the identity Antigravity's quota pool belongs to.
                 Button("Antigravity") { model.startLogin(provider: .google) }
@@ -421,8 +459,10 @@ struct MenuContentView: View {
     // MARK: - Behaviour
 
     private var isSigningIn: Bool {
-        if case .running = model.loginState { return true }
-        return false
+        switch model.loginState {
+        case .running, .deviceCode: true
+        default: false
+        }
     }
 
     /// The section's name, and the control for how it is arranged. The header

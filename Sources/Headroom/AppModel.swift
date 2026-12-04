@@ -511,6 +511,9 @@ final class AppModel {
     enum LoginState: Equatable {
         case idle
         case running(Provider)
+        /// A Codex device-code sign-in: asking OpenAI for a one-time code while
+        /// this is nil, then waiting for the code to be entered.
+        case deviceCode(String?)
         case failed(Provider, String)
         /// Signed in to an account that was not on the list before.
         case added(String)
@@ -542,15 +545,58 @@ final class AppModel {
     /// The browser decides which account actually signs in, not the app, so
     /// it is only used afterwards — to say so when the two differ.
     func startLogin(provider: Provider, expecting: Account? = nil) {
+        runLogin(provider, state: .running(provider), expecting: expecting) { flow in
+            try await flow.logIn(provider: provider)
+        }
+    }
+
+    /// Codex's device-code sign-in, `codex login --device-auth`. Nothing opens:
+    /// the banner shows the one-time code, and it can be entered in any
+    /// browser, on any device. Opening a browser here would close the panel,
+    /// and the code with it, before it could be read.
+    func startCodexDeviceLogin() {
+        runLogin(.openai, state: .deviceCode(nil), expecting: nil) { flow in
+            try await flow.logInWithDeviceCode { code in
+                await self.showDeviceCode(code)
+            }
+        }
+    }
+
+    /// A sign-in cancelled or replaced while its code was on the way must not
+    /// bring its banner back.
+    private func showDeviceCode(_ code: CodexDeviceCode) {
+        guard !Task.isCancelled else { return }
+        loginState = .deviceCode(code.userCode)
+    }
+
+    func copyDeviceCode() {
+        guard case .deviceCode(let code?) = loginState else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(code, forType: .string)
+    }
+
+    /// Copies the code first: the panel closes as the browser takes focus, and
+    /// the page asks for the code once the person has signed in.
+    func openDeviceCodePage() {
+        copyDeviceCode()
+        NSWorkspace.shared.open(HeadroomConstants.openAIDeviceVerificationURL)
+    }
+
+    private func runLogin(
+        _ provider: Provider,
+        state: LoginState,
+        expecting: Account?,
+        _ signIn: @escaping @MainActor (LoginFlow) async throws -> Account
+    ) {
         loginTask?.cancel()
-        loginState = .running(provider)
+        loginState = state
         let knownIDs = Set(accounts.map(\.id))
         loginTask = Task { [store] in
             let flow = LoginFlow(store: store) { url in
                 NSWorkspace.shared.open(url)
             }
             do {
-                let added = try await flow.logIn(provider: provider)
+                let added = try await signIn(flow)
                 guard !Task.isCancelled else { return }
                 loadAccounts()
                 await checkImmediately(added)
@@ -613,6 +659,12 @@ final class AppModel {
         }
         if case OAuthError.incompleteCodexIdentity = error {
             return "Codex did not return a complete account identity (email or account id). Try signing in again."
+        }
+        if case OAuthError.deviceCodeUnavailable = error {
+            return "OpenAI is not issuing device codes. Use Add account → Codex to sign in through the browser."
+        }
+        if case OAuthError.deviceCodeExpired = error {
+            return "The code was not entered within 15 minutes. Try again for a new one."
         }
         if case OAuthError.googleClientUnavailable = error {
             return "Antigravity sign-in needs the Antigravity CLI (agy) installed — Headroom signs in with its configuration."

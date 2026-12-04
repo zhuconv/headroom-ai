@@ -57,6 +57,16 @@ public enum HeadroomConstants {
     /// set can be rejected while this narrower one is always safe. It is
     /// exactly what codex-check sends, and that is known to work.
     public static let openAIRefreshScope = "openid profile email"
+    /// The device-code sign-in, `codex login --device-auth`: the addresses
+    /// Codex 0.172.0 uses (`login/src/device_code_auth.rs`). One request issues
+    /// a one-time code, the person enters it at the verification page, and
+    /// polling the token address then hands over an authorisation code with
+    /// its PKCE verifier. That code is redeemed at `openAITokenURL` like the
+    /// browser sign-in's, under the device callback as its redirect address.
+    public static let openAIDeviceUserCodeURL = URL(string: "https://auth.openai.com/api/accounts/deviceauth/usercode")!
+    public static let openAIDeviceTokenURL = URL(string: "https://auth.openai.com/api/accounts/deviceauth/token")!
+    public static let openAIDeviceVerificationURL = URL(string: "https://auth.openai.com/codex/device")!
+    public static let openAIDeviceRedirectURI = "https://auth.openai.com/deviceauth/callback"
 
     /// Antigravity / Gemini (Google Code Assist). Headroom signs Google in
     /// through the browser with the `agy` CLI's own OAuth client — read from

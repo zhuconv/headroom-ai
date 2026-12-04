@@ -104,8 +104,30 @@ public final class LoginFlow: @unchecked Sendable {
         let tokens = try await oauth.exchange(code: code, pkce: pkce, redirectURI: redirect)
 
         let identity = try await accountIdentity(provider: provider, tokens: tokens, profileFactory: profileFactory)
+        return try storeAccount(provider: provider, tokens: tokens, identity: identity)
+    }
 
-        let account = Account(
+    /// Codex's device-code sign-in, as `codex login --device-auth` does it.
+    /// Nothing is opened and no port is bound, so it works while `codex login`
+    /// holds port 1455, and whichever browser enters the code decides the
+    /// account: a private window, another profile, another device.
+    ///
+    /// `show` receives the one-time code as soon as OpenAI issues it. This then
+    /// returns once the code has been entered and the account stored, or
+    /// throws `deviceCodeExpired` after fifteen minutes. Cancelling the task
+    /// stops the polling.
+    public func logInWithDeviceCode(
+        auth: CodexDeviceAuth = CodexDeviceAuth(),
+        show: @Sendable (CodexDeviceCode) async -> Void
+    ) async throws -> Account {
+        let code = try await auth.requestCode()
+        await show(code)
+        let tokens = try await auth.tokens(for: code)
+        return try storeAccount(provider: .openai, tokens: tokens, identity: Self.codexIdentity(tokens))
+    }
+
+    private func storeAccount(provider: Provider, tokens: Tokens, identity: Identity) throws -> Account {
+        try store.upsert(Account(
             provider: provider,
             email: identity.email,
             plan: identity.plan,
@@ -116,9 +138,7 @@ public final class LoginFlow: @unchecked Sendable {
             organizationName: identity.organizationName,
             hasSubscription: identity.hasSubscription,
             organizationUUID: identity.organizationUUID
-        )
-
-        return try store.upsert(account)
+        ))
     }
 
     /// Races `listener.waitForCode()` against a timeout instead of awaiting it
@@ -201,18 +221,7 @@ public final class LoginFlow: @unchecked Sendable {
                 organizationUUID: profile.organizationUUID
             )
         case .openai:
-            let claims = tokens.idToken.map(JWT.claims) ?? [:]
-            let auth = claims["https://api.openai.com/auth"] as? [String: Any]
-            guard let email = claims["email"] as? String,
-                  let accountId = auth?["chatgpt_account_id"] as? String
-            else {
-                throw OAuthError.incompleteCodexIdentity
-            }
-            return Identity(
-                email: email,
-                plan: auth?["chatgpt_plan_type"] as? String,
-                accountId: accountId
-            )
+            return try Self.codexIdentity(tokens)
         case .google:
             // The `openid` + email scopes put the address in the `id_token`;
             // the userinfo endpoint is the fallback. No address, no account —
@@ -224,5 +233,23 @@ public final class LoginFlow: @unchecked Sendable {
             guard let email, !email.isEmpty else { throw OAuthError.incompleteGoogleIdentity }
             return Identity(email: email, plan: nil, accountId: nil)
         }
+    }
+
+    /// The whole Codex identity is in the `id_token`, whichever way the account
+    /// signed in. See `accountIdentity` for why nothing is made up when a
+    /// part of it is missing.
+    static func codexIdentity(_ tokens: Tokens) throws -> Identity {
+        let claims = tokens.idToken.map(JWT.claims) ?? [:]
+        let auth = claims["https://api.openai.com/auth"] as? [String: Any]
+        guard let email = claims["email"] as? String,
+              let accountId = auth?["chatgpt_account_id"] as? String
+        else {
+            throw OAuthError.incompleteCodexIdentity
+        }
+        return Identity(
+            email: email,
+            plan: auth?["chatgpt_plan_type"] as? String,
+            accountId: accountId
+        )
     }
 }
