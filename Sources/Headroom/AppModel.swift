@@ -240,7 +240,8 @@ final class AppModel {
             redeemers: [
                 .anthropic: AnthropicResetClient(),
                 .openai: CodexResetClient(),
-            ]
+            ],
+            profile: { try await AnthropicProfileClient().fetch(accessToken: $0) }
         )
         for provider in Provider.allCases {
             sortModes[provider.rawValue] = preferences.sortMode(for: provider)
@@ -605,11 +606,14 @@ final class AppModel {
                 // browser chooses, and this is where the user finds out.
                 let name = displayName(of: added)
                 if let expecting, expecting.id != added.id {
+                    // The other organisation of the SAME address is the case
+                    // where two bare addresses would read as nonsense — "signed
+                    // in as a@x, not a@x" — so both sides carry their label.
+                    // `expecting` is named from the list as it is now, where
+                    // the new entry already sits beside it.
                     loginState = .signedInOther(signedIn: name, wanted: displayName(of: expecting))
                 } else {
-                    loginState = knownIDs.contains(added.id)
-                        ? .reconnected(name)
-                        : .added(name)
+                    loginState = knownIDs.contains(added.id) ? .reconnected(name) : .added(name)
                 }
             } catch {
                 guard !Task.isCancelled else { return }

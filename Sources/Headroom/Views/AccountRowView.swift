@@ -63,7 +63,7 @@ struct AccountRowView: View {
                         .buttonStyle(.borderless)
                         .font(.system(size: 11))
                         .foregroundStyle(.orange)
-                        .help("Sign in to \(account.email) again in your browser")
+                        .help("Sign in to \(name) again in your browser")
                         .disabled(isSigningIn || confirmingRemoval || confirmingReset)
                 }
 
@@ -75,7 +75,7 @@ struct AccountRowView: View {
                     .buttonStyle(.borderless)
                     .foregroundStyle(.tertiary)
                     .help(resets.usableNow
-                        ? "Reset \(account.email)'s limits"
+                        ? "Reset \(name)'s limits"
                         : (resets.blockedReason ?? "Not usable right now"))
                     .disabled(!resets.usableNow || confirmingRemoval || confirmingReset || isRedeemingReset)
                 }
@@ -89,8 +89,8 @@ struct AccountRowView: View {
                     ? AnyShapeStyle(Color.orange)
                     : AnyShapeStyle(.tertiary))
                 .help(renewal == nil
-                    ? "Set when \(account.email) renews"
-                    : "Change when \(account.email) renews")
+                    ? "Set when \(name) renews"
+                    : "Change when \(name) renews")
                 .disabled(confirmingRemoval || confirmingReset)
 
                 Button(action: refresh) {
@@ -99,7 +99,7 @@ struct AccountRowView: View {
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.tertiary)
-                .help("Check \(account.email) now")
+                .help("Check \(name) now")
                 .disabled(confirmingRemoval || confirmingReset)
 
                 Button { confirmingRemoval = true } label: {
@@ -108,7 +108,7 @@ struct AccountRowView: View {
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.tertiary)
-                .help("Remove \(account.email)")
+                .help("Remove \(name)")
                 .disabled(confirmingRemoval || confirmingReset)
             }
 
@@ -242,6 +242,13 @@ struct AccountRowView: View {
         AccountNote.text(for: account, usage: usage)
     }
 
+    /// What the tooltips call this account: two cells at one address would
+    /// otherwise both say "Remove a@x", on the one button where it matters
+    /// most which of them is meant.
+    private var name: String {
+        workspaceLabel.map { "\(account.email) (\($0))" } ?? account.email
+    }
+
     private var renewalStatus: RenewalStatus? {
         renewal?.status(now: Date())
     }
@@ -270,7 +277,7 @@ private struct WindowLine: View {
 
             Bar(value: window.percent, color: color)
 
-            Text("\(Int(window.percent))%")
+            Text("\(window.wholePercent)%")
                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
                 .foregroundStyle(window.percent >= 80 ? color : .primary)
                 .lineLimit(1)

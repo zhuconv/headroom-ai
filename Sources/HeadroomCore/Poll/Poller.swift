@@ -14,6 +14,11 @@ public actor Poller {
     private let providers: [Provider: any UsageProvider]
     private let oauth: [Provider: any OAuthProvider]
     private let redeemers: [Provider: any ResetRedeemer]
+    /// Asks Anthropic who a token belongs to and what it pays for. Used only
+    /// to word an organisation refusal: the usage endpoint answers a lapsed
+    /// subscription and an API organisation with the same 403, and what the
+    /// store remembers from sign-in may be months old.
+    private let profile: (@Sendable (String) async throws -> AnthropicProfile)?
     /// The clock, injected from outside — plain `Date()` in production, a
     /// controllable clock in tests, so backoff windows measured in minutes can
     /// be moved without a real `Task.sleep`.
@@ -48,18 +53,34 @@ public actor Poller {
     /// the good ones the first renewal had just saved. A later caller waits
     /// for the renewal already in flight and takes its result instead.
     private var renewals: [String: Task<TokenCheck, Never>] = [:]
+    /// What the provider last said about an account it refuses to report on —
+    /// a standing condition (no subscription, wrong organisation), not a
+    /// passing error. Such an account has no cached reading to fall back on,
+    /// so without this every skipped pass would replace the explanation with
+    /// its own "waiting out the backoff". Cleared by the next successful read.
+    private var refusals: [String: String] = [:]
+    /// When each account's profile was last asked after a rate limit — see
+    /// `askingAboutSubscription`.
+    private var profileAskedAt: [String: Date] = [:]
+    /// When each account was last asked which organisation it is — see
+    /// `organisation(of:now:)`. Kept apart from `profileAskedAt`: a question
+    /// asked after a good reading must not use up the hour in which a rate
+    /// limit may ask whether the subscription has ended.
+    private var organisationAskedAt: [String: Date] = [:]
 
     public init(
         store: AccountStore,
         providers: [Provider: any UsageProvider],
         oauth: [Provider: any OAuthProvider] = [:],
         redeemers: [Provider: any ResetRedeemer] = [:],
+        profile: (@Sendable (String) async throws -> AnthropicProfile)? = nil,
         clock: @escaping @Sendable () async -> Date = { Date() }
     ) {
         self.store = store
         self.providers = providers
         self.oauth = oauth
         self.redeemers = redeemers
+        self.profile = profile
         self.clock = clock
     }
 
@@ -81,6 +102,9 @@ public actor Poller {
         lastAttempt[id] = nil
         nextDueAt[id] = nil
         failureCount[id] = nil
+        refusals[id] = nil
+        profileAskedAt[id] = nil
+        organisationAskedAt[id] = nil
     }
 
     /// A token lives for hours, so it is renewed only just before it expires —
@@ -143,6 +167,7 @@ public actor Poller {
                 try? store.update(stored)
             }
             failureCount[account.id] = 0
+            refusals[account.id] = nil
             nextDueAt[account.id] = now.addingTimeInterval(max(interval, Self.minimumInterval))
             // This fetch started (`now`, captured above) before a reset was
             // applied to this account's cache — its numbers are the pre-reset
@@ -150,13 +175,60 @@ public actor Poller {
             // silently spend the reset a second time in the row's own display.
             // Treated as an ordinary success otherwise (no backoff): the read
             // itself worked fine, it is simply superseded.
+            let reading: AccountUsage
             if let appliedAt = resetAppliedAt[account.id], appliedAt > now {
-                return cache[account.id] ?? result
+                reading = cache[account.id] ?? result
+            } else {
+                cache[account.id] = result
+                reading = result
             }
-            cache[account.id] = result
-            return result
+            // Only after the reading is in the cache: what follows may ask
+            // the profile endpoint, and a reading already in hand must not be
+            // lost to a second request that fails to come back.
+            //
+            // Limits are being reported again, so whatever ended has been
+            // renewed. Left in the store, the old verdict would turn this
+            // account's next ordinary rate limit back into "has ended".
+            let wasLapsed = current.subscriptionLapsed
+            let organisation = await organisation(of: current, now: now)
+            if wasLapsed || organisation != nil {
+                // `amend`, not `update`: `current` was read before two network
+                // calls, and a sign-in or a token renewal can have stored
+                // fresher tokens since.
+                _ = try? store.amend(id: current.id) { entry, stored in
+                    if wasLapsed, entry.subscriptionLapsed {
+                        entry.subscriptionStatus = nil
+                        entry.hasSubscription = true
+                    }
+                    guard let organisation, entry.organizationUUID == nil else { return }
+                    // Another entry at this address can already hold that
+                    // organisation — signed in beside this one while only a
+                    // name could be compared, and the names differed. Two
+                    // entries claiming one workspace would both match its
+                    // next sign-in, and only the first would ever be renewed.
+                    let taken = stored.contains {
+                        $0.id != entry.id && $0.provider == entry.provider
+                            && $0.email.lowercased() == entry.email.lowercased()
+                            && $0.workspace == organisation.uuid
+                    }
+                    guard !taken else { return }
+                    entry.organizationUUID = organisation.uuid
+                    entry.organizationName = organisation.name ?? entry.organizationName
+                }
+            }
+            return reading
         } catch UsageError.rateLimited {
             await increaseBackoff(account.id)
+            // A lapsed subscription is rate limited more than it is refused:
+            // the limiter sits in front of the endpoint and answers 429 with
+            // an hour's `Retry-After` before the organisation is even looked
+            // at (seen live on 2026-12-06). Left at that, the row would say
+            // "rate limited" for ever about an account that simply is not
+            // paid for — so the one endpoint that still answers is asked.
+            let checked = await askingAboutSubscription(current, now: now)
+            if checked.subscriptionLapsed {
+                return await refusal(for: checked, stored: current)
+            }
             return await lastValueOr(account: account, description: "Rate limited. Trying again later.")
         } catch UsageError.organizationNotAllowed {
             // The token works — it is the organisation it bound to that does
@@ -165,19 +237,16 @@ public actor Poller {
             // we CLEAR that flag if an earlier rejection left it set. It means
             // "dead token", and this one is alive — left in place it would hide
             // the one message in the row that says what to actually change.
-            if current.needsReauth {
-                var cleared = current
-                cleared.needsReauth = false
-                try? store.update(cleared)
-            }
+            //
+            // What the store knows about the subscription dates from sign-in.
+            // A subscription that has since lapsed answers with this very
+            // refusal, so the provider is asked again before anything is said
+            // about it.
             await increaseBackoff(account.id)
-            let named = account.organizationName.map { "\"\($0)\"" } ?? "This organisation"
-            // Two very different situations answer with the same 403, and the
-            // user can only act on one of them.
-            let description = account.hasSubscription
-                ? "\(named) bills per token and reports no subscription limits. This login does have a subscription — the sign-in page put the token on the wrong organisation, and only that page can choose."
-                : "\(named) has no Claude subscription to report — it is an API organisation."
-            return await lastValueOr(account: account, description: description)
+            return await refusal(
+                for: await askingAboutSubscription(current, now: now, always: true),
+                stored: current
+            )
         } catch UsageError.unauthorized {
             // 401 and 403 from the usage endpoint mean the same thing: this
             // token will never start working. Patient retrying achieves
@@ -204,6 +273,99 @@ public actor Poller {
             await increaseBackoff(account.id)
             return await lastValueOr(account: account, description: "No connection.")
         }
+    }
+
+    /// The account as the provider describes its subscription right now.
+    /// Nothing is stored here — `refusal` does that, and only when the answer
+    /// is acted on. Failing to reach the provider changes nothing: the stored
+    /// answer stands.
+    ///
+    /// After a 429 the question is asked at most once an hour, and not at all
+    /// once the account is known to have lapsed: a rate limit is the ordinary
+    /// failure, and answering each one with a second request would be the
+    /// very rhythm that earns them.
+    private func askingAboutSubscription(_ current: Account, now: Date, always: Bool = false) async -> Account {
+        guard current.provider == .anthropic, let profile else { return current }
+        if !always {
+            if current.subscriptionLapsed { return current }
+            if let asked = profileAskedAt[current.id], now.timeIntervalSince(asked) < 3600 { return current }
+        }
+        profileAskedAt[current.id] = now
+        guard let latest = try? await profile(current.accessToken) else { return current }
+        var updated = current
+        updated.plan = latest.plan
+        updated.organizationName = latest.organizationName ?? updated.organizationName
+        updated.organizationUUID = latest.organizationUUID ?? updated.organizationUUID
+        // A subscription the store remembers and the provider no longer
+        // reports has ended, whatever word it uses for that.
+        updated.subscriptionStatus = latest.subscriptionStatus
+            ?? (current.hasSubscription && !latest.hasSubscription ? "ended" : nil)
+        updated.hasSubscription = latest.hasSubscription
+        return updated
+    }
+
+    /// The uuid an entry stored before organisations were told apart never
+    /// had, and the organisation's current name with it. Its `id` does not move — see `Account.idWorkspace` — but
+    /// `AccountStore.upsert` can then recognise its next sign-in for certain
+    /// instead of by the organisation's name, which is all it has until then:
+    /// a renamed organisation would otherwise arrive as a second row beside
+    /// the one that asked to be signed in.
+    ///
+    /// Asked only after a good reading — the token is known to work — and at
+    /// most once an hour per account, so an entry whose profile cannot be
+    /// reached costs one extra request an hour, not one per poll. Once the
+    /// uuid is stored the question is never asked again.
+    private func organisation(of current: Account, now: Date) async -> (uuid: String, name: String?)? {
+        guard current.provider == .anthropic, current.organizationUUID == nil, let profile else { return nil }
+        if let asked = organisationAskedAt[current.id], now.timeIntervalSince(asked) < 3600 { return nil }
+        organisationAskedAt[current.id] = now
+        guard let latest = try? await profile(current.accessToken),
+              let uuid = latest.organizationUUID
+        else { return nil }
+        return (uuid, latest.organizationName)
+    }
+
+    /// The reading for an account the provider will not report on, and the
+    /// bookkeeping that goes with it.
+    private func refusal(for account: Account, stored: Account) async -> AccountUsage {
+        var refused = account
+        refused.needsReauth = false
+        if refused != stored {
+            _ = try? store.amend(id: stored.id) { entry, accounts in
+                // A sign-in or token rotation can finish while the profile
+                // request is in flight. Its newer account takes precedence.
+                guard entry == stored else { return }
+                var updated = refused
+                // The refusal path learns organisations too. Apply the same
+                // collision rule as a successful reading before storing it,
+                // or the next sign-in could replace the sibling's old row.
+                if let uuid = updated.organizationUUID, accounts.contains(where: {
+                    $0.id != entry.id && $0.provider == entry.provider
+                        && $0.email.lowercased() == entry.email.lowercased()
+                        && $0.workspace == uuid
+                }) {
+                    updated.organizationUUID = entry.organizationUUID
+                }
+                entry = updated
+            }
+        }
+        let named = refused.organizationName.map { "\"\($0)\"" } ?? "This organisation"
+        // Three very different situations end here, and each asks something
+        // else of the user.
+        let description = if refused.hasSubscription {
+            "\(named) bills per token and reports no subscription limits. This login does have a subscription — the sign-in page put the token on the wrong organisation, and only that page can choose."
+        } else if refused.subscriptionLapsed {
+            "The Claude subscription has ended."
+        } else {
+            "\(named) has no Claude subscription to report — it is an API organisation."
+        }
+        // The last good reading goes: its bars describe a subscription the
+        // provider no longer reports on, and kept as a "cached" value they
+        // would hide this explanation behind nothing more than an old date —
+        // for as long as the refusal lasts.
+        cache[refused.id] = nil
+        refusals[refused.id] = description
+        return await lastValueOr(account: refused, description: description)
     }
 
     private enum TokenCheck: Sendable {
@@ -508,7 +670,7 @@ public actor Poller {
         // looks at the numbers instead of the staleness.
         return AccountUsage(
             session: nil, weekly: nil, scoped: [],
-            fetchedAt: await clock(), staleness: .error(description)
+            fetchedAt: await clock(), staleness: .error(refusals[account.id] ?? description)
         )
     }
 }

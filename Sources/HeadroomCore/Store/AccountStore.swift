@@ -84,6 +84,11 @@ public struct AccountStore: Sendable {
             var accounts = accounts
             if let index = Self.entry(for: account, in: accounts) {
                 stored.idWorkspace = accounts[index].idWorkspace
+                // Only the id collision at the end of `entry` gets here with
+                // a uuid on one side and none on the other: a profile that
+                // came back without its organisation must not make an entry
+                // forget the one it had learned.
+                stored.organizationUUID = stored.organizationUUID ?? accounts[index].organizationUUID
                 accounts[index] = stored
             } else {
                 accounts.append(stored)
@@ -118,7 +123,11 @@ public struct AccountStore: Sendable {
         return sameAddress.first { accounts[$0].workspace == signIn.workspace }
             ?? sameAddress.first { index in
                 let stored = accounts[index]
-                guard stored.workspace == nil || signIn.workspace == nil else { return false }
+                // Only an entry that does not know its own workspace is open
+                // to a guess. One that does was already compared exactly, and
+                // did not match — a sign-in whose profile came back without a
+                // uuid is not thereby that organisation.
+                guard stored.workspace == nil else { return false }
                 guard let storedName = stored.organizationName,
                       let signInName = signIn.organizationName
                 else { return true }
@@ -139,6 +148,29 @@ public struct AccountStore: Sendable {
             guard let index = accounts.firstIndex(where: { $0.id == account.id }) else { return nil }
             var accounts = accounts
             accounts[index] = account
+            return accounts
+        }
+    }
+
+    /// Changes the entry as it is stored NOW, under the store's lock, rather
+    /// than writing back a copy the caller has been holding. `update` replaces
+    /// the whole entry, tokens included — right for the code that has just
+    /// rotated them, and wrong for anything that merely learned a fact about
+    /// the account across a network call: a sign-in or a token renewal landing
+    /// in between would be undone by the older copy, and at Anthropic the
+    /// refresh token in that copy is already dead.
+    ///
+    /// `change` also sees every stored account, for decisions that depend on
+    /// the neighbours. Writes nothing when the entry is gone or unchanged.
+    @discardableResult
+    public func amend(id: String, _ change: (inout Account, [Account]) -> Void) throws -> Bool {
+        try mutate { accounts in
+            guard let index = accounts.firstIndex(where: { $0.id == id }) else { return nil }
+            var entry = accounts[index]
+            change(&entry, accounts)
+            guard entry != accounts[index] else { return nil }
+            var accounts = accounts
+            accounts[index] = entry
             return accounts
         }
     }

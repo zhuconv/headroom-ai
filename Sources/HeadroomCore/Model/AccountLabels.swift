@@ -29,9 +29,15 @@ public enum AccountLabels {
     }
 
     /// A Codex sign-in stores no workspace name, only the plan (see
-    /// `LoginFlow.accountIdentity`), so the plan is what labels it.
+    /// `LoginFlow.accountIdentity`), so the plan is what labels it. Not so at
+    /// Anthropic, where `plan` holds the rate-limit tier — a cell labelled
+    /// "default_claude_max_20x" names nothing a reader would recognise, and
+    /// the opening of the organisation's id at least tells two cells apart.
     private static func name(of account: Account) -> String? {
-        account.organizationName ?? account.plan
+        switch account.provider {
+        case .anthropic: account.organizationName
+        case .openai, .google: account.organizationName ?? account.plan
+        }
     }
 
     /// The name alone when it sets this account apart. Two Team workspaces share

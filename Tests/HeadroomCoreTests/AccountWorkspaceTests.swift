@@ -311,3 +311,53 @@ private func codex(_ workspace: String, plan: String?, email: String = "a@x.pl")
     #expect(AccountLabels.displayName(of: acme, among: [acme]) == "a@x.pl")
     #expect(AccountLabels.displayName(of: acme, among: [acme, other]) == "a@x.pl (Acme)")
 }
+
+/// A profile can come back without its organisation. That is not evidence the
+/// sign-in belongs to whichever organisation happens to be stored first.
+@Test func aSignInWithNoOrganisationDoesNotOverwriteOneThatIsKnown() throws {
+    let store = emptyStore()
+    try store.upsert(claudeLogin("o-1", name: "Acme", token: "first"))
+    try store.upsert(claudeLogin("o-2", name: "Other", token: "second"))
+
+    try store.upsert(claudeLogin(nil, token: "third"))
+
+    let saved = try store.load()
+    #expect(saved.map(\.accessToken) == ["first", "second", "third"])
+    #expect(saved.map(\.organizationUUID) == ["o-1", "o-2", nil])
+    #expect(Set(saved.map(\.id)).count == 3)
+}
+
+/// The tier is what Anthropic's `plan` holds, and it names nothing.
+@Test func aClaudeCellIsNeverLabelledWithItsRateLimitTier() {
+    let unnamed = Account(
+        provider: .anthropic, email: "a@x.pl", plan: "default_claude_max_20x", organizationUUID: "aaaaaa-1"
+    )
+    let acme = claude("o-1", name: "Acme")
+
+    let labels = AccountLabels.workspaces(in: [unnamed, acme])
+
+    #expect(labels[unnamed.id] == "aaaaaa")
+    #expect(labels[acme.id] == "Acme")
+}
+
+// MARK: - Amending a stored entry
+
+@Test func amendingChangesTheEntryAsStoredNotAsHeld() throws {
+    let store = emptyStore()
+    let held = try store.upsert(claudeLogin("o-1", token: "first"))
+    var renewed = held
+    renewed.accessToken = "rotated"
+    try store.update(renewed)
+
+    #expect(try store.amend(id: held.id) { entry, _ in entry.organizationName = "Acme" })
+
+    let saved = try store.load()[0]
+    #expect(saved.accessToken == "rotated")
+    #expect(saved.organizationName == "Acme")
+}
+
+@Test func amendingARemovedEntryWritesNothing() throws {
+    let store = emptyStore()
+    #expect(try store.amend(id: "anthropic:gone@b.pl") { entry, _ in entry.plan = "x" } == false)
+    #expect(try store.load().isEmpty)
+}
