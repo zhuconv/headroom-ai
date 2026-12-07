@@ -241,7 +241,13 @@ final class AppModel {
                 .anthropic: AnthropicResetClient(),
                 .openai: CodexResetClient(),
             ],
-            profile: { try await AnthropicProfileClient().fetch(accessToken: $0) }
+            profile: { try await AnthropicProfileClient().fetch(accessToken: $0) },
+            // What names each cell's plan. Codex has no reporter: its token
+            // carries the plan.
+            plans: [
+                .anthropic: AnthropicProfileClient(),
+                .google: GoogleUsageClient(),
+            ]
         )
         for provider in Provider.allCases {
             sortModes[provider.rawValue] = preferences.sortMode(for: provider)

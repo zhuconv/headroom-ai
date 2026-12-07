@@ -45,10 +45,16 @@ Click the menu bar icon, then **Add account**, and pick a provider. Your browser
 opens; sign in there. There is nothing to type, because the account is
 identified and labelled by the email address its provider reports.
 
+Under each address is the account's plan, in the provider's own words where it
+has them: the name Claude Code shows for a Claude plan ("Enterprise" or "Team"
+where Anthropic gives none), the plan in a Codex sign-in, and the Google One
+plan behind an Antigravity login. Claude and Antigravity plans are read after
+the first good check and once a day after that.
+
 One address in several Claude organisations or Codex workspaces is several
 accounts, each with limits of its own. Add it once for each, picking the one you
 want on the sign-in page. Each gets its own cell, with the organisation's name
-under the address (for Codex, the plan).
+beside the plan (for Codex, the plan says it).
 
 Signing in here creates its own token pair. It does **not** touch the accounts
 you are logged into in the `claude` or `codex` CLI, and those logins do not

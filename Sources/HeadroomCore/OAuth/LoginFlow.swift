@@ -137,7 +137,8 @@ public final class LoginFlow: @unchecked Sendable {
             accountId: identity.accountId,
             organizationName: identity.organizationName,
             hasSubscription: identity.hasSubscription,
-            organizationUUID: identity.organizationUUID
+            organizationUUID: identity.organizationUUID,
+            planName: identity.planName
         ))
     }
 
@@ -184,6 +185,7 @@ public final class LoginFlow: @unchecked Sendable {
         var organizationName: String? = nil
         var hasSubscription: Bool = false
         var organizationUUID: String? = nil
+        var planName: String? = nil
     }
 
     /// Codex carries the whole identity in the `id_token`, so there is no extra
@@ -218,7 +220,8 @@ public final class LoginFlow: @unchecked Sendable {
                 accountId: nil,
                 organizationName: profile.organizationName,
                 hasSubscription: profile.hasSubscription,
-                organizationUUID: profile.organizationUUID
+                organizationUUID: profile.organizationUUID,
+                planName: profile.planName
             )
         case .openai:
             return try Self.codexIdentity(tokens)

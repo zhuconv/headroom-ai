@@ -127,6 +127,13 @@ public protocol UsageProvider: Sendable {
     func fetch(account: Account) async throws -> AccountUsage
 }
 
+/// Names an account's plan, apart from its usage reading — Anthropic's profile,
+/// Code Assist's tiers. `Poller` asks once a day rather than with every reading.
+public protocol PlanReporting: Sendable {
+    /// The plan's name — see `PlanName` — or `nil` when the provider names none.
+    func planName(account: Account) async throws -> String?
+}
+
 /// Status code to domain error, shared by everything that talks to the
 /// providers — usage readers and reset claims alike.
 enum HTTPStatus {

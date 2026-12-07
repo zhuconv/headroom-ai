@@ -112,10 +112,11 @@ struct AccountRowView: View {
                 .disabled(confirmingRemoval || confirmingReset)
             }
 
-            // Above the confirmations, not among the lines they replace: "Remove
-            // it?" under an address connected twice has to say which one.
-            if let workspaceLabel {
-                Text(workspaceLabel)
+            // The plan, and which workspace this is when the address is
+            // connected twice. Above the confirmations, not among the lines
+            // they replace: "Remove it?" there has to say which one.
+            if let caption = PlanName.caption(for: account, workspaceLabel: workspaceLabel) {
+                Text(caption)
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

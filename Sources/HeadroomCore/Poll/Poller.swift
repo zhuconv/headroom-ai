@@ -19,6 +19,8 @@ public actor Poller {
     /// subscription and an API organisation with the same 403, and what the
     /// store remembers from sign-in may be months old.
     private let profile: (@Sendable (String) async throws -> AnthropicProfile)?
+    /// Who names each provider's plan — see `planName(of:now:)`.
+    private let plans: [Provider: any PlanReporting]
     /// The clock, injected from outside — plain `Date()` in production, a
     /// controllable clock in tests, so backoff windows measured in minutes can
     /// be moved without a real `Task.sleep`.
@@ -67,6 +69,9 @@ public actor Poller {
     /// asked after a good reading must not use up the hour in which a rate
     /// limit may ask whether the subscription has ended.
     private var organisationAskedAt: [String: Date] = [:]
+    /// When each account's plan was last asked, and whether the provider
+    /// answered — see `planName(of:now:)`.
+    private var planAskedAt: [String: (at: Date, answered: Bool)] = [:]
 
     public init(
         store: AccountStore,
@@ -74,6 +79,7 @@ public actor Poller {
         oauth: [Provider: any OAuthProvider] = [:],
         redeemers: [Provider: any ResetRedeemer] = [:],
         profile: (@Sendable (String) async throws -> AnthropicProfile)? = nil,
+        plans: [Provider: any PlanReporting] = [:],
         clock: @escaping @Sendable () async -> Date = { Date() }
     ) {
         self.store = store
@@ -81,6 +87,7 @@ public actor Poller {
         self.oauth = oauth
         self.redeemers = redeemers
         self.profile = profile
+        self.plans = plans
         self.clock = clock
     }
 
@@ -105,6 +112,7 @@ public actor Poller {
         refusals[id] = nil
         profileAskedAt[id] = nil
         organisationAskedAt[id] = nil
+        planAskedAt[id] = nil
     }
 
     /// A token lives for hours, so it is renewed only just before it expires —
@@ -216,6 +224,10 @@ public actor Poller {
                     entry.organizationName = organisation.name ?? entry.organizationName
                 }
             }
+            // Same rule as above: the reading is already in the cache.
+            if let named = await planName(of: current, now: now) {
+                _ = try? store.amend(id: current.id) { entry, _ in entry.planName = named }
+            }
             return reading
         } catch UsageError.rateLimited {
             await increaseBackoff(account.id)
@@ -323,6 +335,30 @@ public actor Poller {
               let uuid = latest.organizationUUID
         else { return nil }
         return (uuid, latest.organizationName)
+    }
+
+    /// The plan's name as the provider gives it now. Codex has no reporter: its
+    /// token carries the plan.
+    ///
+    /// Asked only after a good reading, at most once a day — plans change
+    /// rarely — and an hour after an ask that went unanswered. The outer `nil`
+    /// is "not asked, or no answer", which leaves the stored name alone; an
+    /// answer naming no plan clears it.
+    private func planName(of current: Account, now: Date) async -> String?? {
+        guard let reporter = plans[current.provider] else { return nil }
+        if let last = planAskedAt[current.id],
+           now.timeIntervalSince(last.at) < (last.answered ? 86_400 : 3_600) {
+            return nil
+        }
+        planAskedAt[current.id] = (now, false)
+        let named: String?
+        do {
+            named = try await reporter.planName(account: current)
+        } catch {
+            return nil
+        }
+        planAskedAt[current.id] = (now, true)
+        return .some(named)
     }
 
     /// The reading for an account the provider will not report on, and the

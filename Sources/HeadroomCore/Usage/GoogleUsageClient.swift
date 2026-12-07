@@ -20,22 +20,26 @@ public struct GoogleUsageClient: UsageProvider {
     }
 
     public func fetch(account: Account) async throws -> AccountUsage {
-        var token: String? = !account.accessToken.isEmpty && account.expiresAt > Date() ? account.accessToken : nil
-        var credential: GoogleCredential?
-        if token == nil {
-            credential = (try? store.credentials())?.first {
-                matches($0, account) && !$0.accessToken.isEmpty && !$0.isExpired()
-            }
-            token = credential?.accessToken
-        }
-        guard let token else { throw UsageError.unauthorized }
-
+        let (token, credential) = try usableToken(for: account)
         var project = credential?.project ?? account.accountId
         if project == nil {
             project = try await loadProject(token: token)
         }
         let data = try await retrieveQuota(token: token, project: project)
         return try GoogleUsage.parse(data, fetchedAt: Date())
+    }
+
+    /// The account's own token while it is valid, else the live `agy` login at
+    /// this address. Neither is `unauthorized`.
+    private func usableToken(for account: Account) throws -> (token: String, credential: GoogleCredential?) {
+        if !account.accessToken.isEmpty && account.expiresAt > Date() {
+            return (account.accessToken, nil)
+        }
+        let credential = (try? store.credentials())?.first {
+            matches($0, account) && !$0.accessToken.isEmpty && !$0.isExpired()
+        }
+        guard let credential else { throw UsageError.unauthorized }
+        return (credential.accessToken, credential)
     }
 
     /// A credential belongs to this account when the emails match; a blob that
@@ -68,6 +72,10 @@ public struct GoogleUsageClient: UsageProvider {
     /// failure is swallowed: the quota call is still attempted without a
     /// project, which is enough for accounts the server resolves by token alone.
     private func loadProject(token: String) async throws -> String? {
+        (try? await loadCodeAssist(token: token))?["cloudaicompanionProject"] as? String
+    }
+
+    private func loadCodeAssist(token: String) async throws -> [String: Any] {
         var request = URLRequest(url: HeadroomConstants.googleLoadCodeAssistURL)
         request.httpMethod = "POST"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -76,10 +84,23 @@ public struct GoogleUsageClient: UsageProvider {
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "metadata": ["ideType": "ANTIGRAVITY", "platform": "DARWIN_ARM64", "pluginType": "GEMINI"],
         ])
-        guard let (data, response) = try? await session.data(for: request),
-              (try? checkStatus(response, body: data)) != nil,
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return nil }
-        return object["cloudaicompanionProject"] as? String
+        let (data, response) = try await session.data(for: request)
+        try checkStatus(response, body: data)
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw URLError(.cannotParseResponse)
+        }
+        return object
+    }
+}
+
+extension GoogleUsageClient: PlanReporting {
+    /// Read from the same `loadCodeAssist`: a Google One subscription is its
+    /// paid tier, by name ("Google AI Ultra").
+    public func planName(account: Account) async throws -> String? {
+        let object = try await loadCodeAssist(token: try usableToken(for: account).token)
+        return PlanName.google(
+            paidTier: (object["paidTier"] as? [String: Any])?["name"] as? String,
+            currentTier: (object["currentTier"] as? [String: Any])?["id"] as? String
+        )
     }
 }

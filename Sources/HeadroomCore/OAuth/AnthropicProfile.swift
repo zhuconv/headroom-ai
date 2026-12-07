@@ -27,6 +27,8 @@ public struct AnthropicProfile: Sendable, Equatable {
     /// usage endpoint just refuses such a token the way it refuses an API
     /// organisation's.
     public let subscriptionStatus: String?
+    /// What the cell calls the plan — see `PlanName.anthropic`.
+    public let planName: String?
 
     public init(
         email: String,
@@ -34,7 +36,8 @@ public struct AnthropicProfile: Sendable, Equatable {
         organizationName: String? = nil,
         hasSubscription: Bool = false,
         organizationUUID: String? = nil,
-        subscriptionStatus: String? = nil
+        subscriptionStatus: String? = nil,
+        planName: String? = nil
     ) {
         self.email = email
         self.plan = plan
@@ -42,6 +45,7 @@ public struct AnthropicProfile: Sendable, Equatable {
         self.hasSubscription = hasSubscription
         self.organizationUUID = organizationUUID
         self.subscriptionStatus = subscriptionStatus
+        self.planName = planName
     }
 }
 
@@ -64,6 +68,9 @@ public struct AnthropicProfileClient: Sendable {
             let name: String?
             let rateLimitTier: String?
             let subscriptionStatus: String?
+            // `Lenient`: a sign-in must not fail over how a plan is named.
+            let planDisplayName: Lenient<String>?
+            let organizationType: Lenient<String>?
         }
         let account: AccountBody?
         let organization: Organization?
@@ -104,7 +111,17 @@ public struct AnthropicProfileClient: Sendable {
             hasSubscription: (result.account?.hasClaudeMax ?? false)
                 || (result.account?.hasClaudePro ?? false),
             organizationUUID: result.organization?.uuid,
-            subscriptionStatus: result.organization?.subscriptionStatus
+            subscriptionStatus: result.organization?.subscriptionStatus,
+            planName: PlanName.anthropic(
+                displayName: result.organization?.planDisplayName?.value,
+                organizationType: result.organization?.organizationType?.value
+            )
         )
+    }
+}
+
+extension AnthropicProfileClient: PlanReporting {
+    public func planName(account: Account) async throws -> String? {
+        try await fetch(accessToken: account.accessToken).planName
     }
 }

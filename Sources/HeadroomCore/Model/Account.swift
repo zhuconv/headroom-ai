@@ -30,6 +30,11 @@ public struct Account: Codable, Sendable, Equatable, Identifiable {
     /// would identify nothing the two do not already say.
     public var email: String
     public var plan: String?
+    /// The plan as the cell names it — see `PlanName`. Learned from the
+    /// provider: Anthropic's profile at sign-in and once a day, Code Assist's
+    /// paid tier for Antigravity. Optional so that entries stored before it
+    /// existed still decode; they learn it after their next good reading.
+    public var planName: String?
     public var accessToken: String
     public var refreshToken: String
     public var expiresAt: Date
@@ -108,11 +113,13 @@ public struct Account: Codable, Sendable, Equatable, Identifiable {
         organizationName: String? = nil,
         hasSubscription: Bool = false,
         subscriptionStatus: String? = nil,
-        organizationUUID: String? = nil
+        organizationUUID: String? = nil,
+        planName: String? = nil
     ) {
         self.provider = provider
         self.email = email
         self.plan = plan
+        self.planName = planName
         self.accessToken = accessToken
         self.refreshToken = refreshToken
         self.expiresAt = expiresAt
