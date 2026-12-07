@@ -60,13 +60,18 @@ extension NetworkTests {
     }
 }
 
-/// Codex keeps its plan in the sign-in token, lower case; the token and the
-/// usage endpoint disagree on how to spell the education plan.
+/// Codex keeps its plan in the sign-in token as an id, and a cell that read
+/// "Self Serve Business Prolite" was too long to take in at a glance. The name
+/// leaves out how the plan is billed; the token and the usage endpoint
+/// disagree on how to spell the education plan.
 @Test func codexPlanReadsAsItsName() {
-    let names = ["plus", "pro", "team", "edu", "education", "self_serve_business", nil].map {
-        PlanName.text(for: Account(provider: .openai, email: "a@b.pl", plan: $0))
-    }
-    #expect(names == ["Plus", "Pro", "Team", "Edu", "Edu", "Self Serve Business", nil])
+    let ids = ["plus", "pro", "prolite", "promax", "team", "self_serve_business_prolite",
+               "self_serve_business_usage_based", "ent26", "enterprise_cbp_automation",
+               "edu", "education", "edu_plus", nil]
+    let names = ids.map { PlanName.text(for: Account(provider: .openai, email: "a@b.pl", plan: $0)) }
+    #expect(names == ["Plus", "Pro", "Pro Lite", "Pro Max", "Team", "Business Pro Lite",
+                      "Business", "Enterprise", "Enterprise",
+                      "Edu", "Edu", "Edu Plus", nil])
 }
 
 /// One line under the address: the plan, then the workspace label only for

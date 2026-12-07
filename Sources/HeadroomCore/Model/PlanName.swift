@@ -48,15 +48,27 @@ public enum PlanName {
         }
     }
 
-    /// Codex's `chatgpt_plan_type`, lower case. The sign-in token says "edu"
-    /// where the usage endpoint says "education".
+    /// Codex's `chatgpt_plan_type`: an id, lower case, which Codex itself never
+    /// turns into a name. The cell names the plan and leaves out how it is
+    /// billed, so "self_serve_business_prolite" reads "Business Pro Lite" and
+    /// every Enterprise variant ("ent26", "enterprise_cbp_automation") reads
+    /// "Enterprise". The sign-in token says "edu" where the usage endpoint
+    /// says "education".
     static func codex(_ planType: String?) -> String? {
-        guard let raw = planType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-              !raw.isEmpty
+        guard var id = planType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !id.isEmpty
         else { return nil }
-        if raw == "edu" || raw == "education" { return "Edu" }
-        return shown(raw.split(separator: "_").map { $0.prefix(1).uppercased() + $0.dropFirst() }
-            .joined(separator: " "))
+        if id == "edu" || id == "education" { return "Edu" }
+        if id == "ent26" || id.hasPrefix("enterprise") { return "Enterprise" }
+        if id.hasPrefix("self_serve_") { id.removeFirst("self_serve_".count) }
+        if id.hasSuffix("_usage_based") { id.removeLast("_usage_based".count) }
+        return shown(id.split(separator: "_").map { word in
+            switch word {
+            case "prolite": "Pro Lite"
+            case "promax": "Pro Max"
+            default: word.prefix(1).uppercased() + word.dropFirst()
+            }
+        }.joined(separator: " "))
     }
 
     /// Code Assist reports a Google One subscription as the paid tier, by its
